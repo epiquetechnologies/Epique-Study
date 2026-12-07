@@ -1,0 +1,1054 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import {
+  ArrowUpRight,
+  Circle,
+  ClipboardPaste,
+  Download,
+  Eraser,
+  Grid,
+  Highlighter,
+  Pause,
+  Pen,
+  Play,
+  RotateCcw,
+  SkipForward,
+  Sparkles,
+  Square,
+  Trash2,
+  Type as TypeIcon,
+  Undo2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { DiagramSpec, DiagramStep, ThemeMode } from '../types/study';
+import {
+  DIAGRAM_VIEWBOX_HEIGHT,
+  DIAGRAM_VIEWBOX_WIDTH,
+  PRESET_DIAGRAMS,
+} from '../utils/diagramEngine';
+
+interface LiveWhiteboardProps {
+  diagram: DiagramSpec | null;
+  courseId: string;
+  theme: ThemeMode;
+  pinnedText?: string | null;
+  onClearPinnedText?: () => void;
+  onAskAiAboutBoard: (imageBase64: string, notePrompt: string) => void;
+  initialUserSnapshot?: string | null;
+  onSaveSnapshot?: (courseId: string, dataUrl: string) => void;
+  onCloseBoard?: () => void;
+}
+
+type ToolMode = 'pen' | 'highlight' | 'arrow' | 'rect' | 'circle' | 'eraser' | 'text';
+
+interface UserNote {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+}
+
+function describeArcPath(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  const x1 = cx + r * Math.cos(rad(startDeg));
+  const y1 = cy + r * Math.sin(rad(startDeg));
+  const x2 = cx + r * Math.cos(rad(endDeg));
+  const y2 = cy + r * Math.sin(rad(endDeg));
+  const largeArc = Math.abs(endDeg - startDeg) > 180 ? 1 : 0;
+  return `M ${x1} ${y1} A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2}`;
+}
+
+function smoothCurvePath(points: { x: number; y: number }[]): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const xc = (points[i].x + points[i + 1].x) / 2;
+    const yc = (points[i].y + points[i + 1].y) / 2;
+    d += ` Q ${points[i].x} ${points[i].y}, ${xc} ${yc}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
+  diagram,
+  courseId,
+  theme,
+  pinnedText,
+  onClearPinnedText,
+  onAskAiAboutBoard,
+  initialUserSnapshot,
+  onSaveSnapshot,
+  onCloseBoard,
+}) => {
+  const [tool, setTool] = useState<ToolMode>('pen');
+  const [inkColor, setInkColor] = useState<string>(theme === 'dark' ? '#FFFFFF' : '#111111');
+  const [strokeSize, setStrokeSize] = useState<2 | 4 | 7>(2);
+  const [zoom, setZoom] = useState<number>(1);
+  const [localStencil, setLocalStencil] = useState<DiagramSpec | null>(null);
+  const [visibleSteps, setVisibleSteps] = useState<number>(0);
+  const [isAnimating, setIsAnimating] = useState<boolean>(true);
+  const [speedMultiplier, setSpeedMultiplier] = useState<1 | 2>(1);
+  const [showGrid, setShowGrid] = useState<boolean>(true);
+  const [notes, setNotes] = useState<UserNote[]>([]);
+  const [noteInput, setNoteInput] = useState<string>('');
+  const [pendingNotePos, setPendingNotePos] = useState<{ x: number; y: number } | null>(null);
+  const [historyStack, setHistoryStack] = useState<ImageData[]>([]);
+  const [hasUserInk, setHasUserInk] = useState(false);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const drawingRef = useRef(false);
+  const shapeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const snapshotBeforeShapeRef = useRef<ImageData | null>(null);
+
+  const activeDiagram = diagram ?? localStencil;
+  const totalSteps = activeDiagram?.steps.length ?? 0;
+
+  useEffect(() => {
+    setLocalStencil(null);
+  }, [courseId, diagram]);
+
+  useEffect(() => {
+    setInkColor((prev) => {
+      if (theme === 'dark' && prev === '#111111') return '#FFFFFF';
+      if (theme === 'light' && prev === '#FFFFFF') return '#111111';
+      return prev;
+    });
+  }, [theme]);
+
+  useEffect(() => {
+    if (!activeDiagram || activeDiagram.steps.length === 0) {
+      setVisibleSteps(0);
+      setIsAnimating(false);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reducedMotion) {
+      setVisibleSteps(activeDiagram.steps.length);
+      setIsAnimating(false);
+      return;
+    }
+
+    setVisibleSteps(1);
+    setIsAnimating(true);
+  }, [activeDiagram]);
+
+  useEffect(() => {
+    if (!isAnimating || !activeDiagram) return;
+    if (visibleSteps >= activeDiagram.steps.length) {
+      setIsAnimating(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setVisibleSteps((s) => Math.min(activeDiagram.steps.length, s + 1));
+    }, speedMultiplier === 2 ? 70 : 140);
+    return () => window.clearTimeout(timer);
+  }, [isAnimating, visibleSteps, activeDiagram, speedMultiplier]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setHistoryStack([]);
+    setNotes([]);
+    setHasUserInk(false);
+
+    if (initialUserSnapshot) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setHasUserInk(true);
+      };
+      img.src = initialUserSnapshot;
+    }
+  }, [courseId, initialUserSnapshot]);
+
+  useEffect(() => {
+    if (!pinnedText) return;
+    setNotes((prev) => [
+      ...prev,
+      {
+        id: `note_${Date.now()}`,
+        x: 68 + (prev.length % 3) * 150,
+        y: 72 + (prev.length % 4) * 60,
+        text: pinnedText.slice(0, 140),
+      },
+    ]);
+    onClearPinnedText?.();
+  }, [pinnedText, onClearPinnedText]);
+
+  const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const pushHistory = () => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    setHistoryStack((prev) => [...prev.slice(-14), snap]);
+  };
+
+  const persistBoard = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !onSaveSnapshot) return;
+    onSaveSnapshot(courseId, canvas.toDataURL('image/png'));
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = getCanvasPoint(e);
+    if (tool === 'text') {
+      setPendingNotePos(pt);
+      return;
+    }
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    pushHistory();
+    drawingRef.current = true;
+    setHasUserInk(true);
+
+    if (tool === 'arrow' || tool === 'rect' || tool === 'circle') {
+      shapeStartRef.current = pt;
+      snapshotBeforeShapeRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (tool === 'eraser') {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 22;
+    } else if (tool === 'highlight') {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = inkColor === '#FFFFFF' || inkColor === '#111111' ? '#F59E0B' : inkColor;
+      ctx.lineWidth = 14 + strokeSize * 2;
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = inkColor;
+      ctx.lineWidth = strokeSize;
+    }
+  };
+
+  const drawShapePreview = (
+    ctx: CanvasRenderingContext2D,
+    start: { x: number; y: number },
+    end: { x: number; y: number },
+  ) => {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = inkColor;
+    ctx.fillStyle = inkColor;
+    ctx.lineWidth = Math.max(2, strokeSize);
+    ctx.lineCap = 'round';
+
+    if (tool === 'arrow') {
+      const headLen = 13;
+      const angle = Math.atan2(end.y - start.y, end.x - start.x);
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(end.x, end.y);
+      ctx.lineTo(
+        end.x - headLen * Math.cos(angle - Math.PI / 6),
+        end.y - headLen * Math.sin(angle - Math.PI / 6),
+      );
+      ctx.lineTo(
+        end.x - headLen * Math.cos(angle + Math.PI / 6),
+        end.y - headLen * Math.sin(angle + Math.PI / 6),
+      );
+      ctx.closePath();
+      ctx.fill();
+    } else if (tool === 'rect') {
+      ctx.strokeRect(
+        Math.min(start.x, end.x),
+        Math.min(start.y, end.y),
+        Math.abs(end.x - start.x),
+        Math.abs(end.y - start.y),
+      );
+    } else if (tool === 'circle') {
+      const r = Math.hypot(end.x - start.x, end.y - start.y);
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawingRef.current) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const pt = getCanvasPoint(e);
+
+    if (
+      (tool === 'arrow' || tool === 'rect' || tool === 'circle') &&
+      shapeStartRef.current &&
+      snapshotBeforeShapeRef.current
+    ) {
+      ctx.putImageData(snapshotBeforeShapeRef.current, 0, 0);
+      drawShapePreview(ctx, shapeStartRef.current, pt);
+      return;
+    }
+
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+  };
+
+  const handlePointerUp = () => {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    shapeStartRef.current = null;
+    snapshotBeforeShapeRef.current = null;
+    const ctx = canvasRef.current?.getContext('2d');
+    if (ctx) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+    }
+    persistBoard();
+  };
+
+  const handleUndo = () => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx || historyStack.length === 0) return;
+    const last = historyStack[historyStack.length - 1];
+    ctx.putImageData(last, 0, 0);
+    setHistoryStack((prev) => prev.slice(0, -1));
+    persistBoard();
+  };
+
+  const handleClearUserInk = () => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    pushHistory();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    setNotes([]);
+    setHasUserInk(false);
+    persistBoard();
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text.trim()) {
+        setNotes((prev) => [
+          ...prev,
+          {
+            id: `paste_${Date.now()}`,
+            x: 88 + (prev.length % 3) * 130,
+            y: 88 + (prev.length % 3) * 54,
+            text: text.trim().slice(0, 140),
+          },
+        ]);
+      }
+    } catch {
+      // Clipboard read denied
+    }
+  };
+
+  const exportCombinedPng = async (): Promise<string> => {
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = DIAGRAM_VIEWBOX_WIDTH;
+    exportCanvas.height = DIAGRAM_VIEWBOX_HEIGHT;
+    const ctx = exportCanvas.getContext('2d');
+    if (!ctx) return '';
+
+    ctx.fillStyle = theme === 'dark' ? '#121215' : '#FFFFFF';
+    ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+    if (svgRef.current) {
+      const serializer = new XMLSerializer();
+      const svgStr = serializer.serializeToString(svgRef.current);
+      const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          ctx.drawImage(img, 0, 0, exportCanvas.width, exportCanvas.height);
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        img.src = url;
+      });
+    }
+
+    if (canvasRef.current) {
+      ctx.drawImage(canvasRef.current, 0, 0, exportCanvas.width, exportCanvas.height);
+    }
+
+    ctx.font = '500 13px "Plus Jakarta Sans", sans-serif';
+    for (const n of notes) {
+      ctx.fillStyle = theme === 'dark' ? '#FFFFFF' : '#111111';
+      ctx.fillText(n.text, n.x, n.y);
+    }
+
+    return exportCanvas.toDataURL('image/png');
+  };
+
+  const handleDownloadBoard = async () => {
+    const dataUrl = await exportCombinedPng();
+    if (!dataUrl) return;
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `${(activeDiagram?.title || 'whiteboard').toLowerCase().replace(/\s+/g, '_')}.png`;
+    a.click();
+  };
+
+  const handleAskAi = async () => {
+    const dataUrl = await exportCombinedPng();
+    if (!dataUrl) return;
+    onAskAiAboutBoard(
+      dataUrl,
+      'Inspect my whiteboard sketch and annotations. Point out what is accurate, correct any misconceptions, and suggest the next visual step.',
+    );
+  };
+
+  const defaultStroke = theme === 'dark' ? '#F5F5F5' : '#171717';
+  const labelHalo = theme === 'dark' ? '#121215' : '#FFFFFF';
+
+  const renderStep = (step: DiagramStep, idx: number) => {
+    const stroke =
+      step.color === '#171717' && theme === 'dark'
+        ? '#F5F5F5'
+        : step.color || defaultStroke;
+    const width = step.strokeWidth ?? 2.5;
+    const dash = step.dashed ? '6 5' : undefined;
+
+    const textLabelProps = {
+      fill: stroke,
+      fontSize: 13,
+      fontWeight: 600,
+      stroke: labelHalo,
+      strokeWidth: 4.5,
+      paintOrder: 'stroke' as const,
+      strokeLinejoin: 'round' as const,
+    };
+
+    const wrapMotion = (node: React.ReactNode) => (
+      <motion.g
+        key={step.id || idx}
+        initial={{ opacity: 0, scale: 0.98 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+      >
+        {node}
+      </motion.g>
+    );
+
+    if (
+      step.kind === 'line' &&
+      step.x1 !== undefined &&
+      step.y1 !== undefined &&
+      step.x2 !== undefined &&
+      step.y2 !== undefined
+    ) {
+      const mx = (step.x1 + step.x2) / 2;
+      const my = (step.y1 + step.y2) / 2;
+      return wrapMotion(
+        <>
+          <line
+            x1={step.x1}
+            y1={step.y1}
+            x2={step.x2}
+            y2={step.y2}
+            stroke={stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            strokeLinecap="round"
+          />
+          {step.label && (
+            <text x={mx + 10} y={my + 12} {...textLabelProps}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (
+      step.kind === 'arrow' &&
+      step.x1 !== undefined &&
+      step.y1 !== undefined &&
+      step.x2 !== undefined &&
+      step.y2 !== undefined
+    ) {
+      const markerId = `arrow-${idx}`;
+      const isVertical = Math.abs(step.x2 - step.x1) < 12;
+      const labelX = isVertical ? step.x2 + 12 : (step.x1 + step.x2) / 2 + 6;
+      const labelY = isVertical
+        ? step.y2 < step.y1
+          ? step.y2 + 6
+          : (step.y1 + step.y2) / 2 + 4
+        : (step.y1 + step.y2) / 2 - 12;
+      return wrapMotion(
+        <>
+          <defs>
+            <marker
+              id={markerId}
+              markerWidth="10"
+              markerHeight="10"
+              refX="8"
+              refY="3.5"
+              orient="auto"
+            >
+              <polygon points="0 0, 9 3.5, 0 7" fill={stroke} />
+            </marker>
+          </defs>
+          <line
+            x1={step.x1}
+            y1={step.y1}
+            x2={step.x2}
+            y2={step.y2}
+            stroke={stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            strokeLinecap="round"
+            markerEnd={`url(#${markerId})`}
+          />
+          {step.label && (
+            <text x={labelX} y={labelY} {...textLabelProps}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (
+      step.kind === 'circle' &&
+      step.cx !== undefined &&
+      step.cy !== undefined &&
+      step.r !== undefined
+    ) {
+      return wrapMotion(
+        <>
+          <circle
+            cx={step.cx}
+            cy={step.cy}
+            r={step.r}
+            stroke={stroke}
+            strokeWidth={width}
+            fill={step.fill || 'none'}
+          />
+          {step.label && (
+            <text
+              x={step.cx}
+              y={step.cy + 4}
+              textAnchor="middle"
+              fill={step.fill === '#171717' ? '#FFFFFF' : stroke}
+              fontSize="13"
+              fontWeight="700"
+            >
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (
+      step.kind === 'rect' &&
+      step.x1 !== undefined &&
+      step.y1 !== undefined &&
+      step.w !== undefined &&
+      step.h !== undefined
+    ) {
+      return wrapMotion(
+        <>
+          <rect
+            x={step.x1}
+            y={step.y1}
+            width={step.w}
+            height={step.h}
+            rx={6}
+            stroke={stroke}
+            strokeWidth={width}
+            fill={step.fill || 'none'}
+          />
+          {step.label && (
+            <text x={step.x1 + 10} y={step.y1 + 20} {...textLabelProps} fontSize={12}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (
+      step.kind === 'arc' &&
+      step.cx !== undefined &&
+      step.cy !== undefined &&
+      step.r !== undefined
+    ) {
+      const d = describeArcPath(
+        step.cx,
+        step.cy,
+        step.r,
+        step.startAngle ?? 0,
+        step.endAngle ?? 90,
+      );
+      return wrapMotion(
+        <>
+          <path d={d} stroke={stroke} strokeWidth={width} fill="none" strokeLinecap="round" />
+          {step.label && (
+            <text
+              x={step.cx + step.r * 0.72}
+              y={step.cy - 10}
+              {...textLabelProps}
+            >
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (step.kind === 'curve' && step.points && step.points.length >= 2) {
+      const d = smoothCurvePath(step.points);
+      const last = step.points[step.points.length - 1];
+      return wrapMotion(
+        <>
+          <path
+            d={d}
+            stroke={stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            fill="none"
+            strokeLinecap="round"
+          />
+          {step.label && (
+            <text x={last.x - 42} y={last.y - 12} {...textLabelProps}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (step.kind === 'polygon' && step.points && step.points.length >= 3) {
+      const pts = step.points.map((p) => `${p.x},${p.y}`).join(' ');
+      const cx = step.points.reduce((a, p) => a + p.x, 0) / step.points.length;
+      const cy = step.points.reduce((a, p) => a + p.y, 0) / step.points.length;
+      return wrapMotion(
+        <>
+          <polygon
+            points={pts}
+            stroke={stroke}
+            strokeWidth={width}
+            fill={step.fill || 'rgba(37, 99, 235, 0.08)'}
+            strokeLinejoin="round"
+          />
+          {step.label && (
+            <text x={cx} y={cy} textAnchor="middle" {...textLabelProps}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (step.kind === 'text' && step.x1 !== undefined && step.y1 !== undefined && step.label) {
+      return wrapMotion(
+        <text x={step.x1} y={step.y1} {...textLabelProps} fontSize={13.5}>
+          {step.label}
+        </text>,
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div className="flex flex-col h-full rounded-[24px] bg-white dark:bg-[#16161A] overflow-hidden shadow-[0_2px_18px_rgba(0,0,0,0.045)]">
+      {/* Borderless Studio Header & Diagram Playback */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-[#F8F8FA] dark:bg-[#1C1C22]">
+        <div className="min-w-0">
+          <h3 className="text-sm font-bold text-neutral-950 dark:text-white truncate">
+            {activeDiagram ? activeDiagram.title : 'Interactive Study Whiteboard'}
+          </h3>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400 truncate font-tabular">
+            {activeDiagram
+              ? `${activeDiagram.subject} · Step ${Math.min(visibleSteps, totalSteps)}/${totalSteps}`
+              : 'Precision dot-grid & sketch canvas'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {activeDiagram && totalSteps > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsAnimating((p) => !p)}
+                aria-label={isAnimating ? 'Pause live diagram drawing' : 'Play live diagram drawing'}
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#26262E] text-neutral-800 dark:text-neutral-100 shadow-xs hover:opacity-80 transition-opacity"
+              >
+                {isAnimating ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibleSteps(1);
+                  setIsAnimating(true);
+                }}
+                aria-label="Replay diagram animation"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#26262E] text-neutral-800 dark:text-neutral-100 shadow-xs hover:opacity-80 transition-opacity"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVisibleSteps(totalSteps);
+                  setIsAnimating(false);
+                }}
+                aria-label="Show full diagram immediately"
+                className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#26262E] text-neutral-800 dark:text-neutral-100 shadow-xs hover:opacity-80 transition-opacity"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
+                aria-label="Toggle animation speed"
+                className="inline-flex items-center justify-center h-8 px-2.5 rounded-full bg-white dark:bg-[#26262E] text-[11px] font-tabular font-semibold text-neutral-700 dark:text-neutral-200 shadow-xs"
+              >
+                {speedMultiplier}x
+              </button>
+            </>
+          )}
+          {onCloseBoard && (
+            <button
+              type="button"
+              onClick={onCloseBoard}
+              aria-label="Close whiteboard"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#26262E] text-neutral-800 dark:text-neutral-100 shadow-xs hover:opacity-80 transition-opacity"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleAskAi}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Ask AI
+          </button>
+        </div>
+      </div>
+
+      {/* Dot-Matrix Zoomable Stage */}
+      <div
+        data-testid="whiteboard-stage"
+        className="relative flex-1 min-h-[260px] lg:min-h-[300px] bg-white dark:bg-[#121215] overflow-hidden select-none"
+        style={{
+          backgroundImage: showGrid
+            ? theme === 'dark'
+              ? 'radial-gradient(rgba(255,255,255,0.14) 1px, transparent 1px)'
+              : 'radial-gradient(rgba(0,0,0,0.13) 1px, transparent 1px)'
+            : undefined,
+          backgroundSize: '20px 20px',
+        }}
+      >
+        <div
+          className="w-full h-full origin-center transition-transform duration-150"
+          style={{ transform: `scale(${zoom})` }}
+        >
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${DIAGRAM_VIEWBOX_WIDTH} ${DIAGRAM_VIEWBOX_HEIGHT}`}
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            preserveAspectRatio="xMidYMid meet"
+          >
+            {activeDiagram?.steps.slice(0, visibleSteps).map((step, i) => renderStep(step, i))}
+          </svg>
+
+          <canvas
+            ref={canvasRef}
+            data-testid="whiteboard-canvas"
+            width={DIAGRAM_VIEWBOX_WIDTH}
+            height={DIAGRAM_VIEWBOX_HEIGHT}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            className="absolute inset-0 w-full h-full touch-none cursor-crosshair"
+          />
+
+          {notes.map((n) => (
+            <div
+              key={n.id}
+              style={{
+                left: `${(n.x / DIAGRAM_VIEWBOX_WIDTH) * 100}%`,
+                top: `${(n.y / DIAGRAM_VIEWBOX_HEIGHT) * 100}%`,
+              }}
+              className="absolute max-w-[200px] rounded-2xl bg-white/95 dark:bg-[#1E1E24]/95 px-3 py-1.5 text-xs font-medium text-neutral-900 dark:text-neutral-100 shadow-md pointer-events-auto"
+            >
+              {n.text}
+            </div>
+          ))}
+        </div>
+
+        {pendingNotePos && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (noteInput.trim()) {
+                setNotes((prev) => [
+                  ...prev,
+                  {
+                    id: `txt_${Date.now()}`,
+                    x: pendingNotePos.x,
+                    y: pendingNotePos.y,
+                    text: noteInput.trim().slice(0, 140),
+                  },
+                ]);
+              }
+              setNoteInput('');
+              setPendingNotePos(null);
+            }}
+            className="absolute bottom-3 left-3 right-3 flex items-center gap-2 rounded-full bg-white dark:bg-[#1E1E24] px-3.5 py-1.5 shadow-xl z-10"
+          >
+            <input
+              type="text"
+              autoFocus
+              value={noteInput}
+              onChange={(e) => setNoteInput(e.target.value)}
+              placeholder="Type note or formula label..."
+              className="flex-1 bg-transparent text-xs text-neutral-950 dark:text-white focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1 text-xs font-semibold"
+            >
+              Place
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingNotePos(null)}
+              className="rounded-full px-2 py-1 text-xs text-neutral-500"
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+
+        {!activeDiagram && !hasUserInk && notes.length === 0 && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6">
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 text-center max-w-xs">
+              Draw freely, ask the tutor for a live illustration, or load a starter stencil:
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLocalStencil(PRESET_DIAGRAMS.quadraticParabola)}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
+              >
+                Quadratic Parabola
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocalStencil(PRESET_DIAGRAMS.projectileMotion)}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
+              >
+                Projectile Vectors
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocalStencil(PRESET_DIAGRAMS.riemannIntegral)}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
+              >
+                Calculus Integral
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {activeDiagram?.caption && (
+        <div className="px-4 py-2 text-xs text-neutral-600 dark:text-neutral-400 bg-[#F8F8FA] dark:bg-[#1C1C22]">
+          {activeDiagram.caption}
+        </div>
+      )}
+
+      {/* Borderless Pro Drawing Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-2 bg-[#F8F8FA] dark:bg-[#16161A]">
+        <div className="flex flex-wrap items-center gap-1">
+          {(
+            [
+              { id: 'pen', icon: Pen, label: 'Freehand pen' },
+              { id: 'highlight', icon: Highlighter, label: 'Highlighter marker' },
+              { id: 'arrow', icon: ArrowUpRight, label: 'Vector arrow' },
+              { id: 'rect', icon: Square, label: 'Rectangle shape' },
+              { id: 'circle', icon: Circle, label: 'Circle shape' },
+              { id: 'text', icon: TypeIcon, label: 'Add label note' },
+              { id: 'eraser', icon: Eraser, label: 'Eraser' },
+            ] as const
+          ).map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTool(id)}
+              aria-label={label}
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
+                tool === id
+                  ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                  : 'text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+            </button>
+          ))}
+
+          {/* Stroke Thickness Dots */}
+          <div className="flex items-center gap-1 mx-0.5 px-1.5 py-1 rounded-full bg-white dark:bg-[#222227]">
+            {([2, 4, 7] as const).map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setStrokeSize(sz)}
+                aria-label={`Stroke size ${sz}px`}
+                className={`w-5 h-5 rounded-full flex items-center justify-center ${
+                  strokeSize === sz ? 'bg-[#141416]/10 dark:bg-white/20' : ''
+                }`}
+              >
+                <span
+                  className="rounded-full bg-neutral-800 dark:bg-neutral-200 block"
+                  style={{ width: sz + 2, height: sz + 2 }}
+                />
+              </button>
+            ))}
+          </div>
+
+          {[
+            theme === 'dark' ? '#FFFFFF' : '#111111',
+            '#2563EB',
+            '#059669',
+            '#DC2626',
+          ].map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => {
+                setInkColor(c);
+                if (tool === 'eraser') setTool('pen');
+              }}
+              aria-label={`Select ink color ${c}`}
+              className={`inline-block w-5 h-5 rounded-full transition-transform ${
+                inkColor === c
+                  ? 'scale-110 ring-2 ring-neutral-950 dark:ring-white ring-offset-1 dark:ring-offset-[#16161A]'
+                  : 'opacity-80 hover:opacity-100'
+              }`}
+              style={{ backgroundColor: c }}
+            />
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.8, +(z - 0.15).toFixed(2)))}
+            aria-label="Zoom out whiteboard"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227] transition-colors"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <span className="text-[11px] font-tabular font-semibold text-neutral-500 dark:text-neutral-400 px-1">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}
+            aria-label="Zoom in whiteboard"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227] transition-colors"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowGrid((g) => !g)}
+            aria-label="Toggle dot grid"
+            className={`hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
+              showGrid
+                ? 'bg-white dark:bg-[#222227] text-neutral-950 dark:text-white'
+                : 'text-neutral-500 hover:bg-white dark:hover:bg-[#222227]'
+            }`}
+          >
+            <Grid className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handlePasteFromClipboard}
+            aria-label="Paste clipboard text onto board"
+            className="hidden sm:inline-flex items-center justify-center w-8 h-8 rounded-full text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227] transition-colors"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={historyStack.length === 0}
+            aria-label="Undo last stroke"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227] disabled:opacity-35 transition-colors"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleClearUserInk}
+            aria-label="Clear user ink"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227] transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadBoard}
+            aria-label="Export whiteboard PNG"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full text-neutral-600 dark:text-neutral-400 hover:bg-white dark:hover:bg-[#222227] transition-colors"
+          >
+            <Download className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

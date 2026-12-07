@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-serif: "Lora", Georgia, Cambria, serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    overscroll-behavior-y: contain;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-sans);
+  letter-spacing: -0.02em;
+}
+
+.font-serif-prose {
+  font-family: var(--font-serif);
+}
+
+/* Unified UI numbers in Plus Jakarta Sans with aligned tabular numerals */
+.font-mono-tabular,
+.font-tabular {
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-code-mono {
+  font-family: var(--font-mono);
+}
+
+/* Faded top and bottom vertical fog margins for chat & study feeds */
+.scroll-fade-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgba(0, 0, 0, 0.35) 12px,
+    black 28px,
+    black calc(100% - 28px),
+    rgba(0, 0, 0, 0.35) calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    rgba(0, 0, 0, 0.35) 12px,
+    black 28px,
+    black calc(100% - 28px),
+    rgba(0, 0, 0, 0.35) calc(100% - 12px),
+    transparent 100%
+  );
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    black 18px,
+    black calc(100% - 18px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    black 18px,
+    black calc(100% - 18px),
+    transparent 100%
+  );
+}
+
+.scroll-fade-x-fog {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    rgba(0, 0, 0, 0.35) 14px,
+    black 30px,
+    black calc(100% - 30px),
+    rgba(0, 0, 0, 0.35) calc(100% - 14px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0px,
+    rgba(0, 0, 0, 0.35) 14px,
+    black 30px,
+    black calc(100% - 30px),
+    rgba(0, 0, 0, 0.35) calc(100% - 14px),
+    transparent 100%
+  );
+}
+
+/* Subtle KaTeX adaptation for light & dark mode */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}
+
+.dark .katex {
+  color: #f5f5f5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

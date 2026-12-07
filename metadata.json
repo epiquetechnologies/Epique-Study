@@ -1,0 +1,6 @@
+{
+  "name": "Socratia",
+  "description": "Interactive AI study studio with live-drawn physics and geography diagrams, LaTeX tutor chat, whiteboard collaboration, voice I/O, predictive mastery analytics, and offline-first caching.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

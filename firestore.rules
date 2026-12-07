@@ -1,0 +1,267 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'themePreference', 'xp', 'streakDays',
+          'studyMinutes', 'masteryAvg', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'avatarUrl', 'themePreference', 'xp',
+          'streakDays', 'studyMinutes', 'masteryAvg', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && data.themePreference in ['light', 'dark']
+        && data.xp is number && data.xp >= 0 && data.xp <= 10000000
+        && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 36500
+        && data.studyMinutes is number && data.studyMinutes >= 0 && data.studyMinutes <= 10000000
+        && data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCourse(data, userId, courseId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'title', 'subject', 'summary', 'coverImage',
+          'mastery', 'messageCount', 'offlineCached', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'title', 'subject', 'summary', 'coverImage',
+          'mastery', 'messageCount', 'offlineCached', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == courseId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.summary is string && data.summary.size() <= 400
+        && data.coverImage is string && data.coverImage.size() <= 500
+        && data.mastery is number && data.mastery >= 0 && data.mastery <= 100
+        && data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 50000
+        && data.offlineCached is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDiagram(diagram) {
+      return diagram is map
+        && diagram.keys().hasAll(['title', 'subject', 'steps'])
+        && diagram.keys().hasOnly(['title', 'subject', 'caption', 'steps'])
+        && diagram.title is string && diagram.title.size() >= 1 && diagram.title.size() <= 140
+        && diagram.subject is string && diagram.subject.size() >= 1 && diagram.subject.size() <= 60
+        && (!('caption' in diagram) || (diagram.caption is string && diagram.caption.size() <= 300))
+        && diagram.steps is list && diagram.steps.size() <= 40
+        && (diagram.steps.size() == 0 || diagram.steps[0] is map);
+    }
+
+    function isValidMessage(data, userId, courseId, messageId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'courseId', 'role', 'content', 'hasDiagram', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'courseId', 'role', 'content', 'hasDiagram', 'diagram', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.courseId)
+        && data.courseId == courseId
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
+        && data.hasDiagram is bool
+        && (!('diagram' in data) || isValidDiagram(data.diagram))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidHighlight(data, userId, highlightId) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'courseId', 'courseTitle', 'excerpt', 'color', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerId', 'courseId', 'courseTitle', 'excerpt', 'color', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == highlightId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.courseId)
+        && data.courseTitle is string && data.courseTitle.size() >= 1 && data.courseTitle.size() <= 140
+        && data.excerpt is string && data.excerpt.size() >= 1 && data.excerpt.size() <= 2000
+        && data.color in ['amber', 'cobalt', 'emerald', 'ink']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'topSubject', 'xp', 'streakDays',
+          'masteryAvg', 'coursesCompleted', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'topSubject', 'xp', 'streakDays',
+          'masteryAvg', 'coursesCompleted', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.topSubject is string && data.topSubject.size() >= 1 && data.topSubject.size() <= 60
+        && data.xp is number && data.xp >= 0 && data.xp <= 10000000
+        && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 36500
+        && data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100
+        && data.coursesCompleted is number && data.coursesCompleted >= 0 && data.coursesCompleted <= 5000
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'avatarUrl', 'themePreference', 'xp',
+          'streakDays', 'studyMinutes', 'masteryAvg', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /courses/{courseId} {
+        allow get: if isValidId(userId) && isValidId(courseId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(courseId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidCourse(incoming(), userId, courseId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(courseId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidCourse(incoming(), userId, courseId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['mastery', 'messageCount', 'summary', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['offlineCached', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'updatedAt'])
+          );
+        allow delete: if isValidId(userId) && isValidId(courseId) && isVerifiedUser() && isOwner(userId);
+
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(courseId) && isValidId(messageId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(courseId) && isOwner(userId)
+            && resource.data.ownerId == request.auth.uid
+            && resource.data.courseId == courseId;
+          allow create: if isValidId(userId)
+            && isValidId(courseId)
+            && isValidId(messageId)
+            && isVerifiedUser()
+            && isOwner(userId)
+            && isValidMessage(incoming(), userId, courseId, messageId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/courses/$(courseId));
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(courseId) && isValidId(messageId) && isVerifiedUser() && isOwner(userId);
+        }
+      }
+
+      match /highlights/{highlightId} {
+        allow get: if isValidId(userId) && isValidId(highlightId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(highlightId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidHighlight(incoming(), userId, highlightId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId)/courses/$(incoming().courseId));
+        allow update: if isValidId(userId)
+          && isValidId(highlightId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isValidHighlight(incoming(), userId, highlightId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().courseId == existing().courseId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['color', 'excerpt']);
+        allow delete: if isValidId(userId) && isValidId(highlightId) && isVerifiedUser() && isOwner(userId);
+      }
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.xp >= 0;
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'topSubject', 'xp', 'streakDays',
+          'masteryAvg', 'coursesCompleted', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+  }
+}
