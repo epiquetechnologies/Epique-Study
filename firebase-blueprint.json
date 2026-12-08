@@ -139,7 +139,15 @@
         },
         "diagram": {
           "type": "object",
-          "description": "Structured vector drawing primitives for live whiteboard illustration"
+          "description": "Structured vector drawing primitives (up to 60 steps including organic SVG paths) for live whiteboard illustration"
+        },
+        "referenceImages": {
+          "type": "array",
+          "description": "Safe educational reference images fetched from Wikimedia/Wikipedia"
+        },
+        "predictiveTip": {
+          "type": "string",
+          "maxLength": 500
         },
         "createdAt": {
           "type": "string",

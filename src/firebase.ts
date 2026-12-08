@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   getDocFromServer,
+  getDocs,
   getFirestore,
   limit,
   onSnapshot,
@@ -35,6 +36,7 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -101,8 +103,22 @@ export async function testFirestoreConnection(): Promise<boolean> {
 }
 
 export async function signInWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Popup was blocked by your browser. Please allow popups for this site and try again.');
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      throw new Error('Google sign-in popup was closed before finishing.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error('Add this domain in Firebase Console -> Authentication -> Settings -> Authorized domains.');
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {
@@ -182,6 +198,43 @@ export async function upsertCourseInFirestore(course: Course): Promise<void> {
   }
 }
 
+export async function updateCourseMetadataInFirestore(
+  courseId: string,
+  fields: Partial<Pick<Course, 'title' | 'subject' | 'coverImage' | 'summary'>>,
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const cid = sanitizeId(courseId);
+  const path = `users/${uid}/courses/${cid}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'courses', cid), {
+      ...(fields.title ? { title: fields.title.slice(0, 140) } : {}),
+      ...(fields.subject ? { subject: fields.subject.slice(0, 60) } : {}),
+      ...(fields.coverImage ? { coverImage: fields.coverImage.slice(0, 500) } : {}),
+      ...(fields.summary ? { summary: fields.summary.slice(0, 400) } : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCourseInFirestore(courseId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const cid = sanitizeId(courseId);
+  const path = `users/${uid}/courses/${cid}`;
+  try {
+    const msgsSnap = await getDocs(
+      query(collection(db, 'users', uid, 'courses', cid, 'messages'), where('ownerId', '==', uid), limit(100)),
+    );
+    await Promise.all(msgsSnap.docs.map((d) => deleteDoc(d.ref)));
+    await deleteDoc(doc(db, 'users', uid, 'courses', cid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function createMessageInFirestore(message: StudyMessage): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
@@ -203,8 +256,14 @@ export async function createMessageInFirestore(message: StudyMessage): Promise<v
         title: message.diagram.title.slice(0, 140),
         subject: message.diagram.subject.slice(0, 60),
         ...(message.diagram.caption ? { caption: message.diagram.caption.slice(0, 300) } : {}),
-        steps: message.diagram.steps.slice(0, 40),
+        steps: message.diagram.steps.slice(0, 60),
       };
+    }
+    if (message.predictiveTip) {
+      payload.predictiveTip = message.predictiveTip.slice(0, 500);
+    }
+    if (message.referenceImages && message.referenceImages.length > 0) {
+      payload.referenceImages = message.referenceImages.slice(0, 4);
     }
     await setDoc(doc(db, 'users', uid, 'courses', cid, 'messages', mid), payload);
   } catch (error) {
@@ -255,7 +314,7 @@ export async function syncLeaderboardInFirestore(entry: LeaderboardEntry): Promi
       {
         uid,
         displayName: (entry.displayName || 'Scholar').slice(0, 80),
-        topSubject: (entry.topSubject || 'Physics').slice(0, 60),
+        topSubject: (entry.topSubject || 'Mathematics').slice(0, 60),
         xp: Math.max(0, Math.round(entry.xp)),
         streakDays: Math.max(0, Math.round(entry.streakDays)),
         masteryAvg: Math.max(0, Math.min(100, Math.round(entry.masteryAvg))),
@@ -278,7 +337,7 @@ export function subscribeUserCourses(
   const q = query(
     collection(db, 'users', uid, 'courses'),
     where('ownerId', '==', uid),
-    limit(40),
+    limit(50),
   );
   return onSnapshot(
     q,
@@ -292,7 +351,7 @@ export function subscribeUserCourses(
         return {
           id: String(data.id ?? d.id),
           ownerId: String(data.ownerId ?? uid),
-          title: String(data.title ?? 'Untitled Course'),
+          title: String(data.title ?? 'Untitled Session'),
           subject: String(data.subject ?? 'General'),
           summary: String(data.summary ?? ''),
           coverImage: String(data.coverImage ?? ''),
@@ -324,7 +383,7 @@ export function subscribeLeaderboard(
     collection(db, 'leaderboard'),
     where('xp', '>=', 0),
     orderBy('xp', 'desc'),
-    limit(25),
+    limit(50),
   );
   return onSnapshot(
     q,
@@ -334,11 +393,11 @@ export function subscribeLeaderboard(
         return {
           uid: String(data.uid ?? d.id),
           displayName: String(data.displayName ?? 'Scholar'),
-          topSubject: String(data.topSubject ?? 'Physics'),
+          topSubject: String(data.topSubject ?? 'Mathematics'),
           xp: Number(data.xp ?? 0),
-          streakDays: Number(data.streakDays ?? 1),
-          masteryAvg: Number(data.masteryAvg ?? 70),
-          coursesCompleted: Number(data.coursesCompleted ?? 1),
+          streakDays: Number(data.streakDays ?? 0),
+          masteryAvg: Number(data.masteryAvg ?? 0),
+          coursesCompleted: Number(data.coursesCompleted ?? 0),
           updatedAt:
             typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : Date.now(),
         };

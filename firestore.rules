@@ -88,7 +88,7 @@ service cloud.firestore {
         && diagram.title is string && diagram.title.size() >= 1 && diagram.title.size() <= 140
         && diagram.subject is string && diagram.subject.size() >= 1 && diagram.subject.size() <= 60
         && (!('caption' in diagram) || (diagram.caption is string && diagram.caption.size() <= 300))
-        && diagram.steps is list && diagram.steps.size() <= 40
+        && diagram.steps is list && diagram.steps.size() <= 60
         && (diagram.steps.size() == 0 || diagram.steps[0] is map);
     }
 
@@ -97,7 +97,8 @@ service cloud.firestore {
           'id', 'ownerId', 'courseId', 'role', 'content', 'hasDiagram', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'id', 'ownerId', 'courseId', 'role', 'content', 'hasDiagram', 'diagram', 'createdAt'
+          'id', 'ownerId', 'courseId', 'role', 'content', 'hasDiagram', 'diagram',
+          'predictiveTip', 'referenceImages', 'createdAt'
         ])
         && isValidId(data.id)
         && data.id == messageId
@@ -110,6 +111,8 @@ service cloud.firestore {
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
         && data.hasDiagram is bool
         && (!('diagram' in data) || isValidDiagram(data.diagram))
+        && (!('predictiveTip' in data) || (data.predictiveTip is string && data.predictiveTip.size() <= 500))
+        && (!('referenceImages' in data) || (data.referenceImages is list && data.referenceImages.size() <= 4))
         && data.createdAt is timestamp;
     }
 
@@ -194,11 +197,9 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && (
-            incoming().diff(existing()).affectedKeys().hasOnly(['mastery', 'messageCount', 'summary', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['offlineCached', 'updatedAt']) ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'updatedAt'])
-          );
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subject', 'coverImage', 'summary', 'mastery', 'messageCount', 'offlineCached', 'updatedAt'
+          ]);
         allow delete: if isValidId(userId) && isValidId(courseId) && isVerifiedUser() && isOwner(userId);
 
         match /messages/{messageId} {
@@ -244,8 +245,8 @@ service cloud.firestore {
     }
 
     match /leaderboard/{userId} {
-      allow get: if isValidId(userId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.xp >= 0;
+      allow get: if isValidId(userId);
+      allow list: if resource.data.xp >= 0;
       allow create: if isValidId(userId)
         && isVerifiedUser()
         && isOwner(userId)

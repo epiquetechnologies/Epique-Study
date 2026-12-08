@@ -1,26 +1,47 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  BookOpen,
+  Check,
   ChevronDown,
   ChevronLeft,
-  ClipboardPaste,
+  Clock,
+  ExternalLink,
+  FileDown,
+  FileText,
+  Globe,
   History,
+  Layers,
   Loader2,
   Mic,
   MicOff,
+  MoreVertical,
+  Paperclip,
   PenTool,
   Plus,
+  RotateCw,
+  Search,
   Send,
+  Share2,
   Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type {
   AppSettings,
+  ChatAttachment,
   Course,
   DiagramSpec,
+  EducationalResource,
   HighlightColor,
+  HighlightNote,
+  ReferenceImage,
   StudyMessage,
+  TextbookSubtopic,
 } from '../types/study';
 import { cleanTextForSpeech } from '../utils/analytics';
+import { exportStudyToPdf, shareStudySession } from '../utils/pdfExport';
+import { InteractiveStudyWidgets } from './InteractiveStudyWidgets';
 import { LiveWhiteboard } from './LiveWhiteboard';
 import { MarkdownMath } from './MarkdownMath';
 
@@ -29,14 +50,20 @@ interface TutorStudioViewProps {
   isFreshDraft: boolean;
   savedCourses: Course[];
   messages: StudyMessage[];
+  courseHighlights?: HighlightNote[];
   settings: AppSettings;
   onChangeDraftSubject: (subject: string) => void;
   onStartFreshChat: () => void;
   onSelectSavedCourse: (courseId: string) => void;
+  onLoadSubtopicLesson?: (subtopic: TextbookSubtopic) => void;
+  onWidgetSolved?: (widgetId: string) => void;
+  onRenameCourse: (courseId: string, title: string, subject: string) => void;
+  onDeleteCourse: (courseId: string) => void;
+  onLogStudyMinutes?: (minutes: number) => void;
   onSendMessage: (
     prompt: string,
     whiteboardImageBase64?: string,
-    options?: { isRetry?: boolean },
+    options?: { isRetry?: boolean; attachments?: ChatAttachment[] },
   ) => Promise<void>;
   onHighlight: (excerpt: string, color: HighlightColor) => void;
   onBackHome: () => void;
@@ -49,54 +76,60 @@ interface TutorStudioViewProps {
 const STUDIO_SUBJECTS = [
   'Mathematics',
   'Physics',
-  'Calculus',
-  'Geography',
   'Chemistry',
   'Biology',
-  'Economics',
   'Computer Science',
+  'Geography',
+  'History',
+  'English',
+  'Economics',
 ];
 
 const SUBJECT_SUGGESTIONS: Record<string, string[]> = {
   Mathematics: [
     'Solve x² − 5x + 6 = 0 step-by-step & graph parabola',
-    'Explain discriminant b² − 4ac & vertex form',
-    'Compare factoring vs completing the square',
+    'Give me a multiple-choice & dropdown quiz on circle theorems',
+    'Give me a ZIMSEC structured question on quadratic formula',
   ],
   Physics: [
-    'Sketch projectile velocity vectors at launch & apex',
-    'Derive maximum height H_max & horizontal range',
-    'Draw a free-body diagram on a 30° incline',
+    'Sketch projectile velocity vectors & test me with a quiz',
+    'Create a dropdown fill-in check on Newton’s laws & momentum',
+    'Give me a structured practical question on moments & hydraulics',
   ],
-  Calculus: [
-    'Visualize Riemann sums approaching ∫ x² dx',
-    'Derive the tangent line slope limit at x = 2',
-    'Explain the Fundamental Theorem of Calculus',
+  Chemistry: [
+    'Explain ionic vs covalent bonding with interactive widgets',
+    'Order steps for titration & give a mole stoichiometry check',
+    'Test me on the Haber & Contact processes',
+  ],
+  Biology: [
+    'Illustrate the human heart chambers & double circulation',
+    'Draw an animal cell diagram and test organelles with widgets',
+    'Give a ZIMSEC structured exam check on villi & enzymes',
+  ],
+  'Computer Science': [
+    'Draw binary search steps & test me with a sorting check',
+    'Quiz me on AND/OR/NAND truth tables',
+    'Explain hexadecimal conversion with dropdown practice',
   ],
   Geography: [
     'Diagram oceanic-continental subduction & volcano arc',
     'Illustrate orographic rain shadow precipitation',
     'Show how meandering rivers form oxbow lakes',
   ],
-  Chemistry: [
-    'Draw tetrahedral sp³ geometry of CH₄ (109.5°)',
-    'Graph exothermic vs endothermic activation energy',
-    'Compare ionic crystal lattice vs covalent bonds',
+  History: [
+    'Summarize Great Zimbabwe trade routes & quiz me',
+    'Order key treaties & liberation milestones chronologically',
+    'Give a structured essay plan on Mutapa diplomacy',
   ],
-  Biology: [
-    'Diagram ATP yield across glycolysis & Krebs cycle',
-    'Contrast mitosis vs meiosis chromosome division',
-    'Illustrate enzyme lock-and-key active site fit',
+  English: [
+    'Coach me on 150-word ZIMSEC summary condensation',
+    'Give an interactive register & tone dropdown exercise',
+    'Outline a balanced argumentative essay structure',
   ],
   Economics: [
     'Graph supply-demand equilibrium & price ceiling loss',
-    'Explain marginal cost vs marginal revenue curves',
+    'Quiz me on price elasticity of demand calculations',
     'Compare monetary policy vs fiscal stimulus effects',
-  ],
-  'Computer Science': [
-    'Draw binary search tree insertion & O(log n) lookup',
-    'Trace breadth-first search (BFS) vs depth-first (DFS)',
-    'Visualize recursion call stack for merge sort',
   ],
 };
 
@@ -105,6 +138,13 @@ function getContextualSuggestions(course: Course, messages: StudyMessage[]): str
   const lastContent = (messages[messages.length - 1]?.content || '').toLowerCase();
 
   if (messages.length > 0) {
+    if (titleLower.includes('heart') || lastContent.includes('ventricle') || lastContent.includes('atrium')) {
+      return [
+        'Compare oxygenated vs deoxygenated blood flow path',
+        'Why is the left ventricle wall thicker than the right?',
+        'Give me an interactive valve & chamber sequence quiz',
+      ];
+    }
     if (titleLower.includes('quadratic') || lastContent.includes('quadratic') || lastContent.includes('parabola')) {
       return [
         'Graph a new quadratic with two complex roots',
@@ -119,21 +159,29 @@ function getContextualSuggestions(course: Course, messages: StudyMessage[]): str
         'Give me a 2-step numerical practice problem',
       ];
     }
-    if (course.subject === 'Calculus' || lastContent.includes('integral')) {
-      return [
-        'Double the subintervals n and compare error',
-        'Derive the antiderivative rule visually',
-        'Give me a definite integral check question',
-      ];
-    }
     return [
-      `Draw another labeled diagram for ${course.subject}`,
-      'Walk through a worked numerical example',
-      'Quiz me with one conceptual check question',
+      `Quiz me on ${course.subject} with multiple-choice & dropdowns`,
+      'Create an interactive step-ordering exercise',
+      'Give me a structured exam question with mark scheme',
     ];
   }
 
   return SUBJECT_SUGGESTIONS[course.subject] ?? SUBJECT_SUGGESTIONS.Mathematics;
+}
+
+const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 
 export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
@@ -141,10 +189,16 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   isFreshDraft,
   savedCourses,
   messages,
+  courseHighlights = [],
   settings,
   onChangeDraftSubject,
   onStartFreshChat,
   onSelectSavedCourse,
+  onLoadSubtopicLesson,
+  onWidgetSolved,
+  onRenameCourse,
+  onDeleteCourse,
+  onLogStudyMinutes,
   onSendMessage,
   onHighlight,
   onBackHome,
@@ -154,16 +208,40 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   externalError = null,
 }) => {
   const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [isListening, setIsListening] = useState(false);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [activeDiagram, setActiveDiagram] = useState<DiagramSpec | null>(null);
   const [pinnedBoardText, setPinnedBoardText] = useState<string | null>(null);
   const [boardOpen, setBoardOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [renameSubject, setRenameSubject] = useState(course.subject);
+  const [flashcardsOpen, setFlashcardsOpen] = useState(false);
+  const [flashcardIndex, setFlashcardIndex] = useState(0);
+  const [flashcardFlipped, setFlashcardFlipped] = useState(false);
+  const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
+  const [activeSubtopicId, setActiveSubtopicId] = useState<string | null>(null);
+  const [thinkingLabel, setThinkingLabel] = useState<'Thinking...' | 'Contemplating...'>('Thinking...');
+  const [resourcesOpen, setResourcesOpen] = useState(false);
+  const [resourceQuery, setResourceQuery] = useState('');
+  const [resourceLoading, setResourceLoading] = useState(false);
+  const [resourceImages, setResourceImages] = useState<ReferenceImage[]>([]);
+  const [resourceList, setResourceList] = useState<EducationalResource[]>([]);
+  const [resourceError, setResourceError] = useState<string | null>(null);
+
+  // Study Focus Timer state (25 min Pomodoro toggleable)
+  const [timerActive, setTimerActive] = useState(false);
+  const [timerSecondsLeft, setTimerSecondsLeft] = useState(25 * 60);
 
   const feedScrollRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const recognitionRef = useRef<unknown>(null);
   const prevCourseIdRef = useRef<string>(course.id);
@@ -177,11 +255,89 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     [course, messages],
   );
 
+  const sessionFlashcards = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of messages) {
+      if (m.keywords) {
+        for (const kw of m.keywords) {
+          if (kw.term && kw.definition && !map.has(kw.term.toLowerCase())) {
+            map.set(kw.term.toLowerCase(), kw.definition);
+          }
+        }
+      }
+    }
+    return Array.from(map.entries()).map(([term, definition]) => ({
+      term: term.charAt(0).toUpperCase() + term.slice(1),
+      definition,
+    }));
+  }, [messages]);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg(null), 2600);
+  };
+
   useEffect(() => {
     window.scrollTo({ top: 0 });
     setHistoryOpen(false);
+    setActionsMenuOpen(false);
+    setConfirmDeleteOpen(false);
     setBoardOpen(false);
+    setActiveSubtopicId(course.subtopicLessons?.[0]?.id ?? null);
   }, [course.id]);
+
+  useEffect(() => {
+    if (!isBusy) {
+      setThinkingLabel('Thinking...');
+      return;
+    }
+    const id = window.setInterval(() => {
+      setThinkingLabel((prev) => (prev === 'Thinking...' ? 'Contemplating...' : 'Thinking...'));
+    }, 2200);
+    return () => window.clearInterval(id);
+  }, [isBusy]);
+
+  useEffect(() => {
+    if (!timerActive) return;
+    const id = window.setInterval(() => {
+      setTimerSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerActive(false);
+          onLogStudyMinutes?.(25);
+          showToast('25-minute focus sprint logged (+25m)!');
+          return 25 * 60;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerActive, onLogStudyMinutes]);
+
+  const searchEducationalResources = async (queryText: string) => {
+    const clean = queryText.trim();
+    if (!clean) return;
+    setResourceLoading(true);
+    setResourceError(null);
+    try {
+      const resp = await fetch(`/api/resources/search?q=${encodeURIComponent(clean)}`);
+      const raw = await resp.text();
+      if (!resp.ok || raw.trimStart().startsWith('<')) {
+        throw new Error('Could not reach educational resources right now.');
+      }
+      const data = JSON.parse(raw) as {
+        images?: ReferenceImage[];
+        resources?: EducationalResource[];
+        error?: string;
+      };
+      if (data.error) throw new Error(data.error);
+      setResourceImages(Array.isArray(data.images) ? data.images : []);
+      setResourceList(Array.isArray(data.resources) ? data.resources : []);
+    } catch (err) {
+      setResourceError(err instanceof Error ? err.message : 'Resource lookup failed.');
+    } finally {
+      setResourceLoading(false);
+    }
+  };
 
   useEffect(() => {
     const withDiagrams = messages.filter((m) => m.hasDiagram && m.diagram);
@@ -236,35 +392,45 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setSpeakingMessageId(msgId);
 
     const spokenText = cleanTextForSpeech(rawMarkdown);
-    try {
-      const resp = await fetch('/api/ai/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: spokenText }),
-      });
+    if (settings.ttsProvider !== 'browser') {
+      try {
+        const resp = await fetch('/api/ai/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: spokenText,
+            provider: settings.ttsProvider,
+            voice: settings.ttsVoice,
+          }),
+        });
 
-      const raw = await resp.text();
-      if (resp.ok && raw && !raw.trimStart().startsWith('<')) {
-        const data = JSON.parse(raw) as {
-          mimeType?: string;
-          base64Audio?: string;
-        };
-        if (data.base64Audio && data.mimeType) {
-          const audio = new Audio(`data:${data.mimeType};base64,${data.base64Audio}`);
-          audio.playbackRate = settings.voiceRate;
-          audioRef.current = audio;
-          audio.onended = () => setSpeakingMessageId(null);
-          audio.onerror = () => setSpeakingMessageId(null);
-          await audio.play();
-          return;
+        const raw = await resp.text();
+        if (resp.ok && raw && !raw.trimStart().startsWith('<')) {
+          const data = JSON.parse(raw) as {
+            mimeType?: string;
+            base64Audio?: string;
+          };
+          if (data.base64Audio && data.mimeType) {
+            const audio = new Audio(`data:${data.mimeType};base64,${data.base64Audio}`);
+            audio.playbackRate = settings.voiceRate;
+            audioRef.current = audio;
+            audio.onended = () => setSpeakingMessageId(null);
+            audio.onerror = () => setSpeakingMessageId(null);
+            await audio.play();
+            return;
+          }
         }
+      } catch {
+        // Fall through to browser Web Speech synthesis
       }
-    } catch {
-      // Fall through to browser Web Speech synthesis
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const utter = new SpeechSynthesisUtterance(spokenText);
+      const match = window.speechSynthesis
+        .getVoices()
+        .find((v) => v.name === settings.ttsVoice);
+      if (match) utter.voice = match;
       utter.rate = settings.voiceRate;
       utter.onend = () => setSpeakingMessageId(null);
       utter.onerror = () => setSpeakingMessageId(null);
@@ -336,27 +502,68 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setErrorMsg('Voice recognition is unavailable in this browser context. Type or paste your question.');
   };
 
-  const handlePaste = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        setInput((prev) => (prev ? `${prev} ${text}` : text));
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (fileList.length === 0) return;
+
+    const added: ChatAttachment[] = [];
+    for (const file of fileList.slice(0, 3 - attachments.length)) {
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        setErrorMsg(`${file.name} exceeds 4 MB limit.`);
+        continue;
       }
-    } catch {
-      // Clipboard blocked
+      const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      if (file.type.startsWith('text/') || /\.(txt|md|csv)$/i.test(file.name)) {
+        const text = await file.text();
+        added.push({
+          id,
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          size: file.size,
+          textExcerpt: text.slice(0, 4000),
+        });
+      } else if (
+        file.type === 'application/pdf' ||
+        file.type === 'image/png' ||
+        file.type === 'image/jpeg' ||
+        file.type === 'image/webp'
+      ) {
+        const dataBase64 = await readFileAsBase64(file);
+        const previewUrl = file.type.startsWith('image/')
+          ? `data:${file.type};base64,${dataBase64}`
+          : undefined;
+        added.push({
+          id,
+          name: file.name,
+          mimeType: file.type,
+          size: file.size,
+          previewUrl,
+          dataBase64,
+        });
+      } else {
+        setErrorMsg(`Unsupported file format: ${file.name}. Use PNG, JPEG, PDF, TXT, MD, or CSV.`);
+      }
+    }
+
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added].slice(0, 3));
     }
   };
 
   const sendPrompt = async (promptText: string, isRetry = false) => {
     const trimmed = promptText.trim();
-    if (!trimmed || isBusy) return;
+    if ((!trimmed && attachments.length === 0) || isBusy) return;
+    const outboundText = trimmed || `Please analyze my attached file(s): ${attachments.map((a) => a.name).join(', ')}`;
+    const outboundAttachments = [...attachments];
     if (!isRetry) {
       setInput('');
+      setAttachments([]);
     }
     setSending(true);
     setErrorMsg(null);
     try {
-      await onSendMessage(trimmed, undefined, { isRetry });
+      await onSendMessage(outboundText, undefined, { isRetry, attachments: outboundAttachments });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not reach AI teacher.');
     } finally {
@@ -385,35 +592,63 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     }
   };
 
+  const handleExportPdf = () => {
+    exportStudyToPdf({
+      title: isFreshDraft ? `${course.subject} Study Notes` : course.title,
+      subject: course.subject,
+      messages,
+      whiteboardDataUrl: whiteboardSnapshot,
+    });
+    setActionsMenuOpen(false);
+    showToast('PDF downloaded cleanly');
+  };
+
+  const handleShare = async () => {
+    const res = await shareStudySession({
+      title: isFreshDraft ? `${course.subject} Notes` : course.title,
+      subject: course.subject,
+      messages,
+    });
+    setActionsMenuOpen(false);
+    if (res === 'copied') showToast('Study notes copied to clipboard');
+    else if (res === 'shared') showToast('Session shared');
+    else showToast('Share unavailable in this browser');
+  };
+
+  const formattedTimer = `${String(Math.floor(timerSecondsLeft / 60)).padStart(2, '0')}:${String(
+    timerSecondsLeft % 60,
+  ).padStart(2, '0')}`;
+
   return (
     <div
       className={`flex flex-col h-[100dvh] w-full ${
         boardOpen ? 'max-w-7xl' : 'max-w-4xl'
-      } mx-auto px-3 sm:px-6 pt-2.5 sm:pt-4 pb-2.5 sm:pb-4 gap-2.5 overflow-hidden transition-[max-width] duration-200`}
+      } mx-auto px-2.5 sm:px-6 pt-2 sm:pt-3.5 pb-2 sm:pb-4 gap-2 overflow-hidden transition-[max-width] duration-200`}
     >
-      {/* Compact Studio Sub-header with `<` Back Button, Optional Board Toggle, Saved & New Chat */}
-      <div className="flex items-center justify-between gap-2 relative z-20 shrink-0">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Ultra-Compact Single-Row Mobile & Desktop Chat Header */}
+      <div className="flex items-center justify-between gap-1.5 relative z-20 shrink-0 h-10 sm:h-11">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={onBackHome}
             aria-label="Back to Home courses"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white dark:bg-[#16161A] text-neutral-900 dark:text-neutral-100 shadow-[0_2px_10px_rgba(0,0,0,0.05)] hover:opacity-85 transition-opacity shrink-0"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#16161A] text-neutral-900 dark:text-neutral-100 shadow-[0_2px_8px_rgba(0,0,0,0.05)] hover:opacity-85 transition-opacity shrink-0"
           >
-            <ChevronLeft className="w-5 h-5" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <div className="min-w-0">
-            <h1 className="text-sm sm:text-lg font-bold text-neutral-950 dark:text-white truncate">
-              {isFreshDraft ? 'New Chat' : course.title}
-            </h1>
-            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-neutral-500 dark:text-neutral-400">
-              {isFreshDraft ? (
+          <div className="min-w-0 leading-tight">
+            {isFreshDraft ? (
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[13px] sm:text-base font-bold text-neutral-950 dark:text-white truncate">
+                  New Session
+                </h1>
+                <span className="text-neutral-300 dark:text-neutral-700">·</span>
                 <select
                   value={course.subject}
                   onChange={(e) => onChangeDraftSubject(e.target.value)}
                   aria-label="Choose subject for new chat"
-                  className="bg-transparent font-semibold text-neutral-700 dark:text-neutral-300 focus:outline-none cursor-pointer"
+                  className="bg-transparent text-[11px] sm:text-xs font-semibold text-neutral-600 dark:text-neutral-300 focus:outline-none cursor-pointer"
                 >
                   {STUDIO_SUBJECTS.map((s) => (
                     <option key={s} value={s} className="bg-white dark:bg-[#16161A]">
@@ -421,46 +656,75 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                     </option>
                   ))}
                 </select>
-              ) : (
-                <span>
-                  {course.subject} · <span className="font-tabular font-semibold">{course.mastery}%</span> mastery
-                </span>
-              )}
-            </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameTitle(course.title);
+                  setRenameSubject(course.subject);
+                  setRenameOpen(true);
+                }}
+                className="text-left min-w-0 max-w-[155px] sm:max-w-[320px] group"
+                title="Tap to rename session"
+              >
+                <h1 className="text-[13px] sm:text-base font-bold text-neutral-950 dark:text-white truncate group-hover:underline">
+                  {course.title}
+                </h1>
+                <p className="text-[10px] sm:text-[11px] font-medium text-neutral-500 dark:text-neutral-400 truncate">
+                  {course.subject}
+                  {timerActive ? ` · Focus ${formattedTimer}` : ''}
+                </p>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Right Controls: Optional Whiteboard Expand Toggle, Saved Chats Dropdown, New Chat */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Right Controls: Compact Board, Saved, New, and Actions Overflow */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {timerActive && (
+            <button
+              type="button"
+              onClick={() => setTimerActive(false)}
+              title="Tap to pause focus sprint"
+              className="hidden sm:inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#16161A] px-2.5 py-1 text-[11px] font-tabular font-semibold text-neutral-800 dark:text-neutral-200 shadow-xs"
+            >
+              <Clock className="w-3 h-3" />
+              {formattedTimer}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setBoardOpen((v) => !v)}
             aria-expanded={boardOpen}
             aria-label={boardOpen ? 'Collapse whiteboard' : 'Expand whiteboard'}
-            className={`relative inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`relative inline-flex items-center gap-1 rounded-full px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors ${
               boardOpen
                 ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
-                : 'bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 shadow-[0_2px_10px_rgba(0,0,0,0.045)] hover:opacity-85'
+                : 'bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 shadow-[0_2px_8px_rgba(0,0,0,0.045)] hover:opacity-85'
             }`}
           >
             <PenTool className="w-3 h-3" />
             <span>Board</span>
             {activeDiagram && !boardOpen && (
-              <span className="w-1.5 h-1.5 rounded-full bg-neutral-900 dark:bg-white" />
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
             )}
           </button>
 
           <div className="relative">
             <button
               type="button"
-              onClick={() => setHistoryOpen((o) => !o)}
+              onClick={() => {
+                setActionsMenuOpen(false);
+                setHistoryOpen((o) => !o);
+              }}
               aria-expanded={historyOpen}
               aria-label="Open saved chats"
-              className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 px-3 py-1.5 text-xs font-semibold shadow-[0_2px_10px_rgba(0,0,0,0.045)] hover:opacity-85 whitespace-nowrap"
+              className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold shadow-[0_2px_8px_rgba(0,0,0,0.045)] hover:opacity-85 whitespace-nowrap"
             >
               <History className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Saved</span>
-              <span className="font-tabular opacity-75">({savedCourses.length})</span>
+              <span className="font-tabular">{savedCourses.length}</span>
               <ChevronDown className={`w-3 h-3 transition-transform ${historyOpen ? 'rotate-180' : ''}`} />
             </button>
 
@@ -494,7 +758,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                       >
                         <p className="font-semibold truncate">{c.title}</p>
                         <p className="text-[11px] opacity-70 truncate">
-                          {c.subject} · <span className="font-tabular">{c.mastery}%</span>
+                          {c.subject} · {Math.max(1, c.messageCount)} notes
                         </p>
                       </button>
                     );
@@ -508,13 +772,200 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             type="button"
             onClick={onStartFreshChat}
             aria-label="Start new chat"
-            className="inline-flex items-center gap-1 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-xs font-semibold hover:opacity-90 whitespace-nowrap"
+            className="inline-flex items-center gap-1 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold hover:opacity-90 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>New</span>
+            <span className="hidden sm:inline">New</span>
           </button>
+
+          {/* Compact More Actions Menu: Rename, PDF Export, Share, Flashcards, Focus Timer, Delete */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setHistoryOpen(false);
+                setConfirmDeleteOpen(false);
+                setActionsMenuOpen((v) => !v);
+              }}
+              aria-expanded={actionsMenuOpen}
+              aria-label="More session actions"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#16161A] text-neutral-800 dark:text-neutral-200 shadow-[0_2px_8px_rgba(0,0,0,0.045)] hover:opacity-85"
+            >
+              <MoreVertical className="w-3.5 h-3.5" />
+            </button>
+
+            <AnimatePresence>
+              {actionsMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.97 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute right-0 mt-2 w-52 rounded-[20px] bg-white dark:bg-[#1A1A20] shadow-[0_14px_38px_rgba(0,0,0,0.18)] p-1.5 z-40 text-xs space-y-0.5"
+                >
+                  {!isFreshDraft && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenameTitle(course.title);
+                        setRenameSubject(course.subject);
+                        setRenameOpen(true);
+                        setActionsMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                    >
+                      <PenTool className="w-3.5 h-3.5" />
+                      Rename / Edit Subject
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const seedQuery = isFreshDraft ? course.subject : course.title;
+                      setResourceQuery(seedQuery);
+                      setResourcesOpen(true);
+                      setActionsMenuOpen(false);
+                      searchEducationalResources(seedQuery);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    Resources & Images
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (timerActive) {
+                        setTimerActive(false);
+                      } else {
+                        setTimerSecondsLeft(25 * 60);
+                        setTimerActive(true);
+                      }
+                      setActionsMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    {timerActive ? `Pause Timer (${formattedTimer})` : 'Start 25m Focus Timer'}
+                  </button>
+
+                  {sessionFlashcards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlashcardIndex(0);
+                        setFlashcardFlipped(false);
+                        setFlashcardsOpen(true);
+                        setActionsMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      Study Flashcards ({sessionFlashcards.length})
+                    </button>
+                  )}
+
+                  {messages.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleExportPdf}
+                        className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        Export Session to PDF
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleShare}
+                        className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        Share Study Notes
+                      </button>
+                    </>
+                  )}
+
+                  {!isFreshDraft && (
+                    !confirmDeleteOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteOpen(true)}
+                        className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Session
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1 px-1.5 py-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteCourse(course.id);
+                            setActionsMenuOpen(false);
+                          }}
+                          className="flex-1 rounded-xl bg-red-600 text-white py-1.5 font-semibold"
+                        >
+                          Delete Now
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteOpen(false)}
+                          className="rounded-xl px-2 py-1.5 text-neutral-500"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </div>
+
+      {/* Inline Toast Feedback */}
+      {toastMsg && (
+        <div className="self-center rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-1 text-[11px] font-semibold shadow-lg">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Subtopic Selector Strip for Multi-Subtopic Textbook Courses (e.g., ZIMSEC) */}
+      {!isFreshDraft && course.subtopicLessons && course.subtopicLessons.length > 0 && (
+        <div
+          data-testid="studio-subtopic-scroll"
+          className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-fade-x-fog px-4 -mx-1 py-0.5 shrink-0"
+        >
+          {course.subtopicLessons.map((sub, idx) => {
+            const active = activeSubtopicId === sub.id;
+            return (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => {
+                  setActiveSubtopicId(sub.id);
+                  if (sub.diagram) {
+                    setActiveDiagram(sub.diagram);
+                  }
+                  onLoadSubtopicLesson?.(sub);
+                }}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                    : 'bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-300 shadow-[0_1px_6px_rgba(0,0,0,0.03)] hover:text-neutral-950 dark:hover:text-white'
+                }`}
+              >
+                {idx + 1}. {sub.title}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Complete Expanded Chat Stage + On-Demand Expandable Whiteboard */}
       <div
@@ -522,7 +973,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
           boardOpen ? 'lg:grid lg:grid-cols-12 lg:gap-4' : ''
         } items-stretch overflow-hidden`}
       >
-        {/* Expandable Whiteboard: Full-Screen Sheet on Mobile, Split Column on Desktop */}
+        {/* Expandable Whiteboard */}
         {boardOpen && (
           <section
             aria-label="Interactive Whiteboard"
@@ -542,7 +993,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
           </section>
         )}
 
-        {/* Complete Expanded Chat Feed & Composer */}
+        {/* Complete Expanded Chat Feed & Multimodal Composer */}
         <section
           className={`${
             boardOpen ? 'lg:order-1 lg:col-span-6' : ''
@@ -556,10 +1007,10 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
               <div className="h-full flex flex-col items-center justify-center text-center px-3 py-4">
                 <Sparkles className="w-5 h-5 text-neutral-400 mb-2" />
                 <h2 className="text-base sm:text-xl font-bold text-neutral-950 dark:text-white">
-                  Fresh {course.subject} Session
+                  Fresh Study Studio
                 </h2>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm">
-                  Previous chats stay in Saved. Ask anything or tap Board whenever you want to sketch.
+                  AI names your session and selects matching subject artwork automatically. Attach photos/PDFs or open Board anytime.
                 </p>
 
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-lg">
@@ -594,23 +1045,87 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                       }`}
                     >
                       {isUser ? (
-                        <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
-                          {msg.content}
-                        </p>
+                        <div className="space-y-2">
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {msg.attachments.map((att) =>
+                                att.previewUrl ? (
+                                  <img
+                                    key={att.id}
+                                    src={att.previewUrl}
+                                    alt={att.name}
+                                    className="w-20 h-20 object-cover rounded-xl"
+                                  />
+                                ) : (
+                                  <span
+                                    key={att.id}
+                                    className="inline-flex items-center gap-1 rounded-xl bg-white/15 dark:bg-black/10 px-2.5 py-1 text-[11px] font-medium"
+                                  >
+                                    <FileText className="w-3 h-3" />
+                                    {att.name}
+                                  </span>
+                                ),
+                              )}
+                            </div>
+                          )}
+                          <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                            {msg.content}
+                          </p>
+                        </div>
                       ) : (
                         <>
                           <MarkdownMath
                             content={msg.content}
+                            keywords={msg.keywords}
+                            courseHighlights={courseHighlights}
                             animateReveal={msg.animateReveal}
                             editorialSerif={settings.editorialSerif}
                             isSpeaking={speakingMessageId === msg.id}
                             onSpeak={() => speakMessage(msg.id, msg.content)}
-                            onHighlight={onHighlight}
+                            onHighlight={(excerpt, color) => {
+                              onHighlight(excerpt, color);
+                              showToast('Saved pill highlight');
+                            }}
                             onSendToBoard={(snippet) => {
                               setPinnedBoardText(snippet);
                               setBoardOpen(true);
                             }}
                           />
+
+                          {/* Safe Educational Reference Photos / Diagrams from Wikimedia */}
+                          {msg.referenceImages && msg.referenceImages.length > 0 && (
+                            <div className="mt-3 grid grid-cols-2 gap-2">
+                              {msg.referenceImages.map((img) => (
+                                <button
+                                  key={img.url}
+                                  type="button"
+                                  onClick={() => setZoomImageUrl(img.url)}
+                                  className="text-left rounded-2xl bg-white dark:bg-[#16161A] p-1.5 shadow-xs hover:opacity-90 transition-opacity overflow-hidden"
+                                >
+                                  <img
+                                    src={img.url}
+                                    alt={img.title}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-24 sm:h-28 object-cover rounded-xl bg-neutral-100 dark:bg-neutral-900"
+                                  />
+                                  <p className="mt-1 px-1 text-[10px] font-semibold truncate text-neutral-800 dark:text-neutral-200">
+                                    {img.title}
+                                  </p>
+                                  <p className="px-1 text-[9px] text-neutral-500 truncate">
+                                    {img.source}
+                                  </p>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.widgets && msg.widgets.length > 0 && (
+                            <InteractiveStudyWidgets
+                              widgets={msg.widgets}
+                              onWidgetSolved={onWidgetSolved}
+                            />
+                          )}
+
                           {msg.hasDiagram && msg.diagram && (
                             <button
                               type="button"
@@ -638,8 +1153,8 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                 animate={{ opacity: 1 }}
                 className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400 px-1"
               >
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Composing explanation and preparing visual diagram...</span>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>{thinkingLabel}</span>
               </motion.div>
             )}
           </div>
@@ -659,7 +1174,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             </div>
           )}
 
-          {/* Contextual Suggestions Without Any Horizontal Scrollbar */}
+          {/* Contextual Suggestions */}
           {messages.length > 0 && (
             <div className="px-3.5 py-1.5 flex flex-wrap items-center gap-1.5">
               {contextualSuggestions.slice(0, 2).map((chip) => (
@@ -675,11 +1190,70 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             </div>
           )}
 
-          {/* Compact Composer */}
+          {/* Pending Attachment Preview Chips */}
+          {attachments.length > 0 && (
+            <div className="px-3 py-1.5 flex flex-wrap items-center gap-1.5 bg-[#F8F8FA] dark:bg-[#1C1C22]">
+              {attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white dark:bg-[#26262E] pl-2 pr-1.5 py-1 text-[11px] shadow-xs max-w-[180px]"
+                >
+                  {att.previewUrl ? (
+                    <img src={att.previewUrl} alt="" className="w-4 h-4 rounded-full object-cover" />
+                  ) : (
+                    <FileText className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
+                  )}
+                  <span className="truncate font-medium">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                    aria-label={`Remove attachment ${att.name}`}
+                    className="w-4 h-4 rounded-full hover:bg-neutral-200 dark:hover:bg-neutral-700 inline-flex items-center justify-center"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Compact Composer with Attachment & Voice */}
           <form
             onSubmit={handleSubmit}
             className="p-2 sm:p-2.5 bg-[#F8F8FA] dark:bg-[#1C1C22] flex items-center gap-1.5 sm:gap-2"
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,application/pdf,.txt,.md,.csv"
+              multiple
+              onChange={handleFileChange}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach image, PDF, or study notes"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white dark:bg-[#26262E] text-neutral-700 dark:text-neutral-200 shadow-xs hover:opacity-85 shrink-0"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const seedQuery = input.trim() || (isFreshDraft ? course.subject : course.title);
+                setResourceQuery(seedQuery);
+                setResourcesOpen(true);
+                searchEducationalResources(seedQuery);
+              }}
+              aria-label="Search educational images and resources"
+              className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-white dark:bg-[#26262E] text-neutral-700 dark:text-neutral-200 shadow-xs hover:opacity-85 shrink-0"
+            >
+              <Globe className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               onClick={toggleVoiceInput}
@@ -693,27 +1267,22 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
               {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
 
-            <button
-              type="button"
-              onClick={handlePaste}
-              aria-label="Paste into prompt"
-              className="hidden sm:inline-flex items-center justify-center w-9 h-9 rounded-full bg-white dark:bg-[#26262E] text-neutral-700 dark:text-neutral-200 shadow-xs hover:opacity-85 shrink-0"
-            >
-              <ClipboardPaste className="w-4 h-4" />
-            </button>
-
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               aria-label="Message the AI tutor"
-              placeholder={isListening ? 'Listening...' : `Ask ${course.subject} or request a diagram...`}
+              placeholder={
+                isListening
+                  ? 'Listening...'
+                  : 'Ask anything, attach homework, or request a diagram...'
+              }
               className="flex-1 min-w-0 rounded-full bg-white dark:bg-[#121216] px-3.5 py-2 text-xs sm:text-sm text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
             />
 
             <button
               type="submit"
-              disabled={!input.trim() || isBusy}
+              disabled={(!input.trim() && attachments.length === 0) || isBusy}
               aria-label="Send message"
               className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] disabled:opacity-35 hover:opacity-90 transition-opacity shrink-0"
             >
@@ -722,6 +1291,321 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
           </form>
         </section>
       </div>
+
+      {/* Inline Rename / Subject Modal */}
+      {renameOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rename session"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (renameTitle.trim()) {
+                onRenameCourse(course.id, renameTitle.trim(), renameSubject);
+              }
+              setRenameOpen(false);
+            }}
+            className="w-full max-w-sm rounded-[26px] bg-white dark:bg-[#16161A] p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-neutral-950 dark:text-white">
+                Rename Study Session
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRenameOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2.5">
+              <input
+                type="text"
+                value={renameTitle}
+                onChange={(e) => setRenameTitle(e.target.value)}
+                required
+                aria-label="Session title"
+                className="w-full rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] px-3.5 py-2.5 text-sm text-neutral-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
+              />
+              <select
+                value={renameSubject}
+                onChange={(e) => setRenameSubject(e.target.value)}
+                aria-label="Session subject"
+                className="w-full rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] px-3.5 py-2.5 text-sm font-medium text-neutral-950 dark:text-white focus:outline-none"
+              >
+                {STUDIO_SUBJECTS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameOpen(false)}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-2 text-xs font-semibold"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Session Flashcards Study Modal */}
+      {flashcardsOpen && sessionFlashcards.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Session flashcards"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+        >
+          <div className="w-full max-w-md rounded-[28px] bg-white dark:bg-[#16161A] p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold font-tabular text-neutral-500">
+                Flashcard {flashcardIndex + 1} / {sessionFlashcards.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setFlashcardsOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setFlashcardFlipped((f) => !f)}
+              className="w-full min-h-[160px] rounded-[22px] bg-[#F4F4F6] dark:bg-[#222228] p-6 flex flex-col items-center justify-center text-center gap-2 transition-colors hover:opacity-95"
+            >
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                {flashcardFlipped ? 'Definition (Tap to flip)' : 'Term (Tap to reveal)'}
+              </span>
+              <p className="text-base sm:text-lg font-bold text-neutral-950 dark:text-white leading-snug">
+                {flashcardFlipped
+                  ? sessionFlashcards[flashcardIndex]?.definition
+                  : sessionFlashcards[flashcardIndex]?.term}
+              </p>
+              <RotateCw className="w-3.5 h-3.5 text-neutral-400 mt-1" />
+            </button>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setFlashcardFlipped(false);
+                  setFlashcardIndex((i) => (i - 1 + sessionFlashcards.length) % sessionFlashcards.length);
+                }}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-4 py-2 text-xs font-semibold"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFlashcardFlipped(false);
+                  setFlashcardIndex((i) => (i + 1) % sessionFlashcards.length);
+                }}
+                className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-5 py-2 text-xs font-semibold"
+              >
+                Next Card
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Educational Images & Open Resources Finder Modal */}
+      {resourcesOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Educational resources and images"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+        >
+          <div className="w-full max-w-2xl max-h-[85dvh] flex flex-col rounded-[28px] bg-white dark:bg-[#16161A] shadow-2xl overflow-hidden">
+            <div className="px-5 pt-4 pb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222229] inline-flex items-center justify-center shrink-0">
+                  <BookOpen className="w-4 h-4 text-neutral-800 dark:text-neutral-200" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white truncate">
+                    Educational Images & Open Resources
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                    Wikimedia Commons · Wikipedia · Open Library · OpenAlex · PubChem
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResourcesOpen(false)}
+                aria-label="Close resources modal"
+                className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                searchEducationalResources(resourceQuery);
+              }}
+              className="px-5 pb-3 flex items-center gap-2"
+            >
+              <div className="flex-1 relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3.5" />
+                <input
+                  type="text"
+                  value={resourceQuery}
+                  onChange={(e) => setResourceQuery(e.target.value)}
+                  placeholder="Search diagrams, formulas, textbooks, papers..."
+                  className="w-full rounded-full bg-[#F4F4F6] dark:bg-[#222227] pl-9 pr-4 py-2 text-xs sm:text-sm text-neutral-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={resourceLoading || !resourceQuery.trim()}
+                className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-2 text-xs font-semibold disabled:opacity-40 shrink-0"
+              >
+                {resourceLoading ? 'Searching...' : 'Search'}
+              </button>
+            </form>
+
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-5 space-y-4">
+              {resourceError && (
+                <div className="rounded-2xl bg-red-50 dark:bg-red-950/40 px-3.5 py-2.5 text-xs text-red-700 dark:text-red-300">
+                  {resourceError}
+                </div>
+              )}
+
+              {resourceImages.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                    Reference Diagrams & Photos
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {resourceImages.map((img) => (
+                      <button
+                        key={img.url}
+                        type="button"
+                        onClick={() => setZoomImageUrl(img.url)}
+                        className="text-left rounded-2xl bg-[#F4F4F6] dark:bg-[#202026] p-1.5 hover:opacity-90 transition-opacity overflow-hidden"
+                      >
+                        <img
+                          src={img.url}
+                          alt={img.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-24 object-cover rounded-xl bg-white dark:bg-neutral-900"
+                        />
+                        <p className="mt-1 px-1 text-[10px] font-semibold truncate text-neutral-900 dark:text-neutral-100">
+                          {img.title}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {resourceList.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                    Academic Sources & Study Guides
+                  </h4>
+                  <div className="space-y-2">
+                    {resourceList.map((res) => (
+                      <div
+                        key={res.id}
+                        className="rounded-2xl bg-[#F4F4F6] dark:bg-[#202026] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-full bg-white dark:bg-[#16161A] px-2 py-0.5 text-[10px] font-bold text-neutral-700 dark:text-neutral-200 shrink-0">
+                              {res.source}
+                            </span>
+                            {res.meta && (
+                              <span className="text-[10px] text-neutral-500 truncate">
+                                {res.meta}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs sm:text-sm font-bold text-neutral-950 dark:text-white leading-snug">
+                            {res.title}
+                          </p>
+                          <p className="text-[11px] text-neutral-600 dark:text-neutral-300 line-clamp-2 leading-relaxed">
+                            {res.snippet}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResourcesOpen(false);
+                              sendPrompt(`Explain key syllabus takeaways from "${res.title}" (${res.source}).`);
+                            }}
+                            className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-[11px] font-semibold"
+                          >
+                            Ask Tutor
+                          </button>
+                          <a
+                            href={res.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Read ${res.title}`}
+                            className="w-8 h-8 rounded-full bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 inline-flex items-center justify-center hover:opacity-85"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {!resourceLoading && resourceImages.length === 0 && resourceList.length === 0 && !resourceError && (
+                <p className="text-xs text-neutral-500 text-center py-6">
+                  Search any topic above to discover verified diagrams, Wikipedia guides, textbooks, and open research papers.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox for Educational Wikimedia Reference Images */}
+      {zoomImageUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setZoomImageUrl(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <div className="relative max-w-2xl w-full rounded-[24px] bg-white dark:bg-[#16161A] p-2">
+            <img
+              src={zoomImageUrl}
+              alt="Educational reference"
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[75dvh] object-contain rounded-[18px]"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

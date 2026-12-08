@@ -2,14 +2,24 @@ export type ThemeMode = 'light' | 'dark';
 
 export type NavSection = 'home' | 'studio' | 'ranks' | 'profile';
 
+export type SyllabusBoard = 'ZIMSEC' | 'Cambridge IGCSE' | 'IB Diploma' | 'General';
+
+export type TtsProvider = 'gemini' | 'elevenlabs' | 'browser';
+
+export type GeminiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+
+export type CourseSortOption = 'custom' | 'recent' | 'syllabus' | 'title' | 'subject';
+
 export type DiagramPrimitiveKind =
   | 'line'
   | 'arrow'
   | 'circle'
+  | 'ellipse'
   | 'rect'
   | 'arc'
   | 'curve'
   | 'polygon'
+  | 'path'
   | 'text';
 
 export interface DiagramPoint {
@@ -27,11 +37,15 @@ export interface DiagramStep {
   cx?: number;
   cy?: number;
   r?: number;
+  rx?: number;
+  ry?: number;
+  rotation?: number;
   w?: number;
   h?: number;
   startAngle?: number;
   endAngle?: number;
   points?: DiagramPoint[];
+  d?: string;
   label?: string;
   color?: string;
   fill?: string;
@@ -46,6 +60,107 @@ export interface DiagramSpec {
   steps: DiagramStep[];
 }
 
+export interface KeywordDefinition {
+  term: string;
+  definition: string;
+}
+
+export interface ReferenceImage {
+  url: string;
+  title: string;
+  source: string;
+  caption?: string;
+}
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  previewUrl?: string;
+  dataBase64?: string;
+  textExcerpt?: string;
+}
+
+export interface MultipleChoiceWidget {
+  id: string;
+  kind: 'multiple_choice';
+  title?: string;
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface SelectBlankWidget {
+  id: string;
+  kind: 'select_blank';
+  title?: string;
+  promptParts: string[];
+  blanks: Array<{
+    options: string[];
+    correctOption: string;
+  }>;
+  explanation: string;
+}
+
+export interface SortOrderWidget {
+  id: string;
+  kind: 'sort_order';
+  title?: string;
+  instruction: string;
+  correctItems: string[];
+  explanation: string;
+}
+
+export interface StructuredBreakdownWidget {
+  id: string;
+  kind: 'structured_breakdown';
+  title: string;
+  markTotal?: number;
+  steps: Array<{
+    label: string;
+    prompt: string;
+    answer: string;
+  }>;
+}
+
+export interface CodeRunnerWidget {
+  id: string;
+  kind: 'code_runner';
+  title: string;
+  language: 'python' | 'javascript' | 'pseudocode' | 'sql' | 'html';
+  code: string;
+  expectedOutput?: string;
+  explanation?: string;
+  hint?: string;
+}
+
+export interface EducationalResource {
+  id: string;
+  title: string;
+  snippet: string;
+  url: string;
+  source: 'Wikipedia' | 'Open Library' | 'OpenAlex' | 'PubChem';
+  meta?: string;
+}
+
+export type StudyWidget =
+  | MultipleChoiceWidget
+  | SelectBlankWidget
+  | SortOrderWidget
+  | StructuredBreakdownWidget
+  | CodeRunnerWidget;
+
+export interface TextbookSubtopic {
+  id: string;
+  title: string;
+  content: string;
+  keywords?: KeywordDefinition[];
+  diagram?: DiagramSpec;
+  widgets?: StudyWidget[];
+}
+
 export interface StudyMessage {
   id: string;
   ownerId: string;
@@ -54,7 +169,11 @@ export interface StudyMessage {
   content: string;
   hasDiagram: boolean;
   diagram?: DiagramSpec;
+  referenceImages?: ReferenceImage[];
+  attachments?: Array<Pick<ChatAttachment, 'id' | 'name' | 'mimeType' | 'size' | 'previewUrl'>>;
   predictiveTip?: string;
+  keywords?: KeywordDefinition[];
+  widgets?: StudyWidget[];
   createdAt: number;
   animateReveal?: boolean;
 }
@@ -69,6 +188,11 @@ export interface Course {
   mastery: number;
   messageCount: number;
   offlineCached: boolean;
+  syllabus?: SyllabusBoard;
+  topicCode?: string;
+  subtopics?: string[];
+  subtopicLessons?: TextbookSubtopic[];
+  customOrder?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -129,9 +253,13 @@ export interface TrajectoryPoint {
 
 export interface AppSettings {
   theme: ThemeMode;
+  syllabus: SyllabusBoard;
   editorialSerif: boolean;
   autoSpeak: boolean;
   autoDrawDiagrams: boolean;
   autoCacheOffline: boolean;
   voiceRate: number;
+  ttsProvider: TtsProvider;
+  ttsVoice: string;
+  courseSortBy: CourseSortOption;
 }

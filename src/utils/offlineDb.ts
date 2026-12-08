@@ -71,6 +71,25 @@ export async function saveCoursesOffline(courses: Course[]): Promise<void> {
   }
 }
 
+export async function deleteCourseOffline(courseId: string): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const msgs = await getMessagesForCourseOffline(courseId);
+    const tx = db.transaction(
+      [STORES.COURSES, STORES.MESSAGES, STORES.WHITEBOARDS],
+      'readwrite',
+    );
+    tx.objectStore(STORES.COURSES).delete(courseId);
+    tx.objectStore(STORES.WHITEBOARDS).delete(courseId);
+    const msgStore = tx.objectStore(STORES.MESSAGES);
+    for (const m of msgs) {
+      msgStore.delete(m.id);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function getAllCoursesOffline(): Promise<Course[]> {
   try {
     const db = await openOfflineDb();
@@ -221,11 +240,15 @@ export async function clearOfflineCache(): Promise<void> {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
+  syllabus: 'ZIMSEC',
   editorialSerif: false,
   autoSpeak: false,
   autoDrawDiagrams: true,
   autoCacheOffline: true,
   voiceRate: 1.0,
+  ttsProvider: 'gemini',
+  ttsVoice: 'Kore',
+  courseSortBy: 'syllabus',
 };
 
 export function saveLocalProfileSnapshot(profile: UserProfile): void {

@@ -12,11 +12,22 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    overflow-x: clip;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar {
+    display: none;
   }
 
   body {
     overscroll-behavior-y: contain;
+    overflow-x: clip;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
 }
 
@@ -109,12 +120,18 @@
   );
 }
 
-/* Subtle KaTeX adaptation for light & dark mode */
+/* Subtle KaTeX adaptation for light & dark mode without visible scrollbars */
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
   padding-top: 0.45rem;
   padding-bottom: 0.45rem;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.katex-display::-webkit-scrollbar {
+  display: none;
 }
 
 .dark .katex {

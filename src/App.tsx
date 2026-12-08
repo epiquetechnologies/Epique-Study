@@ -3,6 +3,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Home,
+  LogIn,
   Moon,
   Settings,
   Sparkles,
@@ -14,6 +15,7 @@ import {
   auth,
   createHighlightInFirestore,
   createMessageInFirestore,
+  deleteCourseInFirestore,
   deleteHighlightInFirestore,
   signInWithGoogle,
   signOutFirebase,
@@ -21,6 +23,7 @@ import {
   subscribeUserCourses,
   syncLeaderboardInFirestore,
   testFirestoreConnection,
+  updateCourseMetadataInFirestore,
   updateUserProfileFields,
   upsertCourseInFirestore,
   upsertUserProfileInFirestore,
@@ -31,14 +34,20 @@ import {
   SEED_LEADERBOARD,
   SEED_MESSAGES,
 } from './data/seedCourses';
+import { getSubjectArtwork } from './data/subjectArtwork';
 import type {
   AppSettings,
+  ChatAttachment,
   Course,
   HighlightColor,
   HighlightNote,
+  KeywordDefinition,
   LeaderboardEntry,
   NavSection,
+  ReferenceImage,
   StudyMessage,
+  StudyWidget,
+  TextbookSubtopic,
   UserProfile,
 } from './types/study';
 import { computeXpGain } from './utils/analytics';
@@ -46,6 +55,7 @@ import { normalizeDiagramSpec } from './utils/diagramEngine';
 import {
   clearOfflineCache,
   DEFAULT_SETTINGS,
+  deleteCourseOffline,
   deleteHighlightOffline,
   getAllCoursesOffline,
   getAllHighlightsOffline,
@@ -62,23 +72,13 @@ import {
   saveWhiteboardSnapshotOffline,
 } from './utils/offlineDb';
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
+import { BrandLogo } from './components/BrandLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
 import { TutorStudioView } from './components/TutorStudioView';
-
-const SUBJECT_COVERS: Record<string, string> = {
-  Mathematics: '/src/assets/images/course_calculus_waves_1796658632221.jpg',
-  Physics: '/src/assets/images/course_physics_mechanics_1796658632072.jpg',
-  Geography: '/src/assets/images/course_geography_earth_1796658631936.jpg',
-  Calculus: '/src/assets/images/course_calculus_waves_1796658632221.jpg',
-  Chemistry: '/src/assets/images/course_organic_chem_1796658632762.jpg',
-  Biology: '/src/assets/images/course_organic_chem_1796658632762.jpg',
-  Economics: '/src/assets/images/course_geography_earth_1796658631936.jpg',
-  'Computer Science': '/src/assets/images/course_physics_mechanics_1796658632072.jpg',
-};
 
 const NEW_SESSION_ID = '__new_session__';
 const SWIPE_ORDER: NavSection[] = ['home', 'studio', 'ranks', 'profile'];
@@ -99,8 +99,9 @@ function createDefaultGuestProfile(): UserProfile {
   };
 }
 
-function deriveSessionTitle(subject: string, prompt: string): string {
+function deriveFallbackTitle(subject: string, prompt: string): string {
   const cleaned = prompt
+    .replace(/^\[[^\]]+\]\s*/, '')
     .replace(/\s+/g, ' ')
     .replace(/[?.!]+$/, '')
     .trim();
@@ -141,6 +142,7 @@ export default function App() {
   );
   const [highlights, setHighlights] = useState<HighlightNote[]>(SEED_HIGHLIGHTS);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>(SEED_LEADERBOARD);
+  const [hasRemoteLeaderboard, setHasRemoteLeaderboard] = useState(false);
   const [whiteboardSnapshots, setWhiteboardSnapshots] = useState<Record<string, string | null>>({});
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -148,8 +150,8 @@ export default function App() {
   const [heroError, setHeroError] = useState<string | null>(null);
 
   const touchStartRef = useRef<{ x: number; y: number; insideBoard: boolean } | null>(null);
+  const solvedWidgetIdsRef = useRef<Set<string>>(new Set());
 
-  // Sync theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -163,14 +165,14 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     async function hydrate() {
-      const savedSettings = await getMetaOffline<AppSettings>('settings');
+      const savedSettings = await getMetaOffline<Partial<AppSettings>>('settings');
       if (mounted && savedSettings) {
-        setSettings(savedSettings);
+        setSettings({ ...DEFAULT_SETTINGS, ...savedSettings });
       }
 
       const seedVersion = await getMetaOffline<string>('seed_version');
       const cachedCourses = await getAllCoursesOffline();
-      if (mounted && cachedCourses.length > 0 && seedVersion === 'v3_epique_zero') {
+      if (mounted && cachedCourses.length > 0 && seedVersion === 'v6_code_runner') {
         setCourses(cachedCourses.sort((a, b) => b.updatedAt - a.updatedAt));
       } else {
         await saveCoursesOffline(SEED_COURSES);
@@ -179,7 +181,7 @@ export default function App() {
             await saveMessageOffline(m);
           }
         }
-        await saveMetaOffline('seed_version', 'v3_epique_zero');
+        await saveMetaOffline('seed_version', 'v6_code_runner');
         if (mounted) {
           setCourses(SEED_COURSES);
         }
@@ -201,7 +203,6 @@ export default function App() {
     };
   }, []);
 
-  // Load offline messages & whiteboard snapshot for active course
   useEffect(() => {
     let active = true;
     async function loadCourseData() {
@@ -220,7 +221,7 @@ export default function App() {
     };
   }, [activeCourseId]);
 
-  // Firebase Auth & Real-Time Firestore Listeners
+  // Firebase Auth & Profile Sync
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       setAuthReady(true);
@@ -230,11 +231,11 @@ export default function App() {
 
       const nextProfile: UserProfile = {
         uid: fbUser.uid,
-        displayName: fbUser.displayName || 'Scholar',
+        displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Scholar',
         avatarUrl: fbUser.photoURL || undefined,
         themePreference: settings.theme,
         xp: profile.xp,
-        streakDays: profile.streakDays,
+        streakDays: Math.max(1, profile.streakDays),
         studyMinutes: profile.studyMinutes,
         masteryAvg: profile.masteryAvg,
         isGuest: false,
@@ -249,11 +250,11 @@ export default function App() {
         await syncLeaderboardInFirestore({
           uid: nextProfile.uid,
           displayName: nextProfile.displayName,
-          topSubject: courses[0]?.subject || 'Physics',
+          topSubject: courses[0]?.subject || 'Mathematics',
           xp: nextProfile.xp,
           streakDays: nextProfile.streakDays,
           masteryAvg: nextProfile.masteryAvg,
-          coursesCompleted: courses.filter((c) => c.mastery >= 80).length,
+          coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
           updatedAt: Date.now(),
         });
       } catch {
@@ -263,33 +264,53 @@ export default function App() {
     return unsubAuth;
   }, []);
 
+  // World Leaderboard live subscription for ALL users once Firebase is ready
+  useEffect(() => {
+    if (!authReady) return;
+    const unsubLb = subscribeLeaderboard(
+      (remoteEntries) => {
+        if (remoteEntries.length > 0) {
+          setHasRemoteLeaderboard(true);
+          setLeaderboardEntries(remoteEntries);
+        }
+      },
+      (err) => console.warn('Leaderboard sync warning:', err.message),
+    );
+    return () => unsubLb();
+  }, [authReady]);
+
+  // Authenticated user's cloud courses listener
   useEffect(() => {
     if (!authReady || profile.isGuest) return;
     const unsubCourses = subscribeUserCourses(
       profile.uid,
       (remoteCourses) => {
         if (remoteCourses.length > 0) {
-          setCourses(remoteCourses.sort((a, b) => b.updatedAt - a.updatedAt));
-          saveCoursesOffline(remoteCourses);
+          setCourses((prev) => {
+            const byId = new Map(prev.map((c) => [c.id, c]));
+            for (const rc of remoteCourses) {
+              const existing = byId.get(rc.id);
+              byId.set(rc.id, {
+                ...existing,
+                ...rc,
+                coverImage: rc.coverImage || existing?.coverImage || getSubjectArtwork(rc.subject),
+              });
+            }
+            const merged = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+            saveCoursesOffline(merged);
+            return merged;
+          });
         }
       },
       (err) => console.warn('Course sync warning:', err.message),
     );
-    const unsubLb = subscribeLeaderboard(
-      (remoteEntries) => {
-        if (remoteEntries.length > 0) {
-          setLeaderboardEntries(remoteEntries);
-        }
-      },
-      (err) => console.warn('Leaderboard sync warning:', err.message),
-    );
-    return () => {
-      unsubCourses();
-      unsubLb();
-    };
+    return () => unsubCourses();
   }, [authReady, profile.isGuest, profile.uid]);
 
   const combinedLeaderboard = useMemo(() => {
+    if (profile.isGuest && hasRemoteLeaderboard) {
+      return leaderboardEntries;
+    }
     const hasMe = leaderboardEntries.some((e) => e.uid === profile.uid);
     if (hasMe) return leaderboardEntries;
     const me: LeaderboardEntry = {
@@ -299,11 +320,11 @@ export default function App() {
       xp: profile.xp,
       streakDays: profile.streakDays,
       masteryAvg: profile.masteryAvg,
-      coursesCompleted: courses.filter((c) => c.mastery >= 80).length,
+      coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
       updatedAt: Date.now(),
     };
     return [...leaderboardEntries, me];
-  }, [leaderboardEntries, profile, courses]);
+  }, [leaderboardEntries, hasRemoteLeaderboard, profile, courses]);
 
   const draftCourse = useMemo<Course>(
     () => ({
@@ -312,7 +333,7 @@ export default function App() {
       title: 'New Study Session',
       subject: draftSubject,
       summary: `Fresh ${draftSubject} chat and live interactive whiteboard.`,
-      coverImage: SUBJECT_COVERS[draftSubject] || SUBJECT_COVERS.Mathematics,
+      coverImage: getSubjectArtwork(draftSubject),
       mastery: 0,
       messageCount: 0,
       offlineCached: true,
@@ -365,11 +386,13 @@ export default function App() {
         ownerId: profile.uid,
         title: title.slice(0, 140),
         subject,
-        summary: `Interactive ${subject} workspace with live diagrams and LaTeX proofs.`,
-        coverImage: SUBJECT_COVERS[subject] || SUBJECT_COVERS.Physics,
+        syllabus: settings.syllabus,
+        summary: `Interactive ${settings.syllabus} ${subject} workspace with live diagrams and quizzes.`,
+        coverImage: getSubjectArtwork(subject),
         mastery: 0,
         messageCount: 0,
         offlineCached: true,
+        customOrder: 0,
         createdAt: now,
         updatedAt: now,
       };
@@ -384,7 +407,7 @@ export default function App() {
       }
       return newCourse;
     },
-    [profile.isGuest, profile.uid],
+    [profile.isGuest, profile.uid, settings.syllabus],
   );
 
   const handleCreateCourse = useCallback(
@@ -396,23 +419,127 @@ export default function App() {
     [createCourseRecord],
   );
 
+  const handleRenameCourse = useCallback(
+    (courseId: string, title: string, subject: string) => {
+      const nextCover = getSubjectArtwork(subject);
+      setCourses((prev) =>
+        prev.map((c) => {
+          if (c.id !== courseId) return c;
+          const updated: Course = {
+            ...c,
+            title,
+            subject,
+            coverImage: nextCover,
+            updatedAt: Date.now(),
+          };
+          saveCourseOffline(updated);
+          return updated;
+        }),
+      );
+      if (!profile.isGuest) {
+        updateCourseMetadataInFirestore(courseId, {
+          title,
+          subject,
+          coverImage: nextCover,
+        }).catch(() => {});
+      }
+    },
+    [profile.isGuest],
+  );
+
+  const handleDeleteCourse = useCallback(
+    (courseId: string) => {
+      setCourses((prev) => prev.filter((c) => c.id !== courseId));
+      setMessagesByCourse((prev) => {
+        const copy = { ...prev };
+        delete copy[courseId];
+        return copy;
+      });
+      if (activeCourseId === courseId) {
+        setActiveCourseId(NEW_SESSION_ID);
+      }
+      deleteCourseOffline(courseId);
+      if (!profile.isGuest) {
+        deleteCourseInFirestore(courseId).catch(() => {});
+      }
+    },
+    [activeCourseId, profile.isGuest],
+  );
+
+  const handleReorderCourse = useCallback((courseId: string, direction: 'up' | 'down') => {
+    setCourses((prev) => {
+      const ordered = [...prev].sort((a, b) => {
+        const oa = a.customOrder ?? prev.indexOf(a);
+        const ob = b.customOrder ?? prev.indexOf(b);
+        return oa - ob;
+      });
+      const idx = ordered.findIndex((c) => c.id === courseId);
+      if (idx === -1) return prev;
+      const swapIdx = direction === 'up' ? Math.max(0, idx - 1) : Math.min(ordered.length - 1, idx + 1);
+      if (swapIdx === idx) return prev;
+      const [moved] = ordered.splice(idx, 1);
+      ordered.splice(swapIdx, 0, moved);
+      const updated = ordered.map((c, i) => ({ ...c, customOrder: i }));
+      saveCoursesOffline(updated);
+      return updated;
+    });
+    handleUpdateSettings({ courseSortBy: 'custom' });
+  }, [handleUpdateSettings]);
+
+  const handleLogStudyMinutes = useCallback(
+    (minutes: number) => {
+      const xpBonus = Math.max(5, Math.round(minutes * 3));
+      setProfile((prev) => {
+        const next: UserProfile = {
+          ...prev,
+          xp: prev.xp + xpBonus,
+          streakDays: Math.max(1, prev.streakDays),
+          studyMinutes: prev.studyMinutes + minutes,
+          updatedAt: Date.now(),
+        };
+        saveLocalProfileSnapshot(next);
+        if (!next.isGuest) {
+          updateUserProfileFields(next.uid, {
+            xp: next.xp,
+            streakDays: next.streakDays,
+            studyMinutes: next.studyMinutes,
+          }).catch(() => {});
+          syncLeaderboardInFirestore({
+            uid: next.uid,
+            displayName: next.displayName,
+            topSubject: activeCourse.subject,
+            xp: next.xp,
+            streakDays: next.streakDays,
+            masteryAvg: next.masteryAvg,
+            coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
+            updatedAt: Date.now(),
+          }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [activeCourse.subject, courses],
+  );
+
   const sendMessageToCourse = useCallback(
     async (
       courseInput: Course,
       prompt: string,
       whiteboardImageBase64?: string,
-      options?: { isRetry?: boolean },
+      options?: { isRetry?: boolean; attachments?: ChatAttachment[] },
     ) => {
       setHeroError(null);
+      const isBrandNewSession = courseInput.id === NEW_SESSION_ID || !courseInput.topicCode;
       const course =
         courseInput.id === NEW_SESSION_ID
-          ? createCourseRecord(deriveSessionTitle(courseInput.subject, prompt), courseInput.subject)
+          ? createCourseRecord(deriveFallbackTitle(courseInput.subject, prompt), courseInput.subject)
           : courseInput;
 
       const existingMsgs = messagesByCourse[course.id] ?? [];
       const shouldAppendUserMsg =
         !options?.isRetry || existingMsgs[existingMsgs.length - 1]?.role !== 'user';
 
+      const attList = options?.attachments ?? [];
       if (shouldAppendUserMsg) {
         const userMsg: StudyMessage = {
           id: `msg_${Date.now()}_u`,
@@ -421,6 +548,13 @@ export default function App() {
           role: 'user',
           content: prompt,
           hasDiagram: false,
+          attachments: attList.map(({ id, name, mimeType, size, previewUrl }) => ({
+            id,
+            name,
+            mimeType,
+            size,
+            previewUrl,
+          })),
           createdAt: Date.now(),
         };
 
@@ -437,29 +571,72 @@ export default function App() {
 
       const historyMsgs = shouldAppendUserMsg ? existingMsgs : existingMsgs.slice(0, -1);
 
-      const resp = await fetch('/api/ai/tutor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt,
-          courseTitle: course.title,
-          subject: course.subject,
-          history: historyMsgs.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-          whiteboardImageBase64,
-          autoDrawDiagrams: settings.autoDrawDiagrams,
-        }),
+      const requestBody = JSON.stringify({
+        prompt,
+        courseTitle: course.title,
+        subject: course.subject,
+        syllabus: course.syllabus || settings.syllabus,
+        history: historyMsgs.slice(-4).map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 450),
+        })),
+        whiteboardImageBase64,
+        attachments: attList.map(({ name, mimeType, dataBase64, textExcerpt }) => ({
+          name,
+          mimeType,
+          dataBase64,
+          textExcerpt,
+        })),
+        autoDrawDiagrams: settings.autoDrawDiagrams,
       });
 
-      const payload = await parseJsonSafe<{
+      type TutorApiPayload = {
         error?: string;
+        sessionTitle?: string;
+        detectedSubject?: string;
         replyMarkdown?: string;
         shouldDrawDiagram?: boolean;
         diagram?: unknown;
+        referenceImages?: ReferenceImage[];
         predictiveTip?: string;
-      }>(resp);
+        keywords?: KeywordDefinition[];
+        widgets?: StudyWidget[];
+      };
 
-      if (!resp.ok) {
-        throw new Error(payload.error || 'Unable to generate AI tutor response.');
+      let payload: TutorApiPayload | null = null;
+      let lastFetchError: unknown = null;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const resp = await fetch('/api/ai/tutor', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+          });
+          const data = await parseJsonSafe<TutorApiPayload>(resp);
+          if (!resp.ok) {
+            if (resp.status >= 500 && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 450));
+              continue;
+            }
+            throw new Error(data.error || 'Unable to generate AI tutor response.');
+          }
+          payload = data;
+          break;
+        } catch (err) {
+          lastFetchError = err;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 450));
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (!payload) {
+        throw lastFetchError instanceof Error
+          ? lastFetchError
+          : new Error('Unable to reach AI tutor.');
       }
 
       const normalizedDiagram =
@@ -475,6 +652,11 @@ export default function App() {
         content: payload.replyMarkdown || 'Let us explore this step by step.',
         hasDiagram: Boolean(normalizedDiagram),
         diagram: normalizedDiagram,
+        referenceImages: Array.isArray(payload.referenceImages)
+          ? payload.referenceImages
+          : undefined,
+        keywords: Array.isArray(payload.keywords) ? payload.keywords : undefined,
+        widgets: Array.isArray(payload.widgets) ? payload.widgets : undefined,
         predictiveTip: payload.predictiveTip,
         createdAt: Date.now(),
         animateReveal: true,
@@ -486,9 +668,21 @@ export default function App() {
       }));
       saveMessageOffline(aiMsg);
 
+      // AI-driven naming & matching self-hosted subject cover for user chats
+      const resolvedAiSubject =
+        isBrandNewSession && payload.detectedSubject ? payload.detectedSubject : course.subject;
+      const resolvedAiTitle =
+        isBrandNewSession && payload.sessionTitle && existingMsgs.length <= 2
+          ? payload.sessionTitle
+          : course.title;
+      const resolvedArtwork = getSubjectArtwork(resolvedAiSubject);
+
       const xpGain = computeXpGain(prompt.length, Boolean(normalizedDiagram));
       const updatedCourse: Course = {
         ...course,
+        title: resolvedAiTitle,
+        subject: resolvedAiSubject,
+        coverImage: resolvedArtwork,
         mastery: Math.min(100, course.mastery + 5),
         messageCount: course.messageCount + 2,
         offlineCached: true,
@@ -529,7 +723,7 @@ export default function App() {
             xp: next.xp,
             streakDays: next.streakDays,
             masteryAvg: next.masteryAvg,
-            coursesCompleted: mergedCourses.filter((c) => c.mastery >= 80).length,
+            coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
             updatedAt: Date.now(),
           }).catch(() => {});
         }
@@ -548,13 +742,90 @@ export default function App() {
       profile.isGuest,
       profile.uid,
       settings.autoDrawDiagrams,
+      settings.syllabus,
     ],
   );
 
-  // Start a brand new study session directly from the Hero
+  const handleLoadSubtopicLesson = useCallback(
+    (subtopic: TextbookSubtopic) => {
+      if (!activeCourse || activeCourse.id === NEW_SESSION_ID) return;
+      const msgId = `msg_sub_${subtopic.id}`;
+      const existing = messagesByCourse[activeCourse.id] ?? [];
+      if (existing.some((m) => m.id === msgId)) return;
+
+      const subMsg: StudyMessage = {
+        id: msgId,
+        ownerId: profile.uid,
+        courseId: activeCourse.id,
+        role: 'assistant',
+        content: subtopic.content,
+        hasDiagram: Boolean(subtopic.diagram),
+        diagram: subtopic.diagram,
+        keywords: subtopic.keywords,
+        widgets: subtopic.widgets,
+        createdAt: Date.now(),
+        animateReveal: false,
+      };
+
+      setMessagesByCourse((prev) => ({
+        ...prev,
+        [activeCourse.id]: [...(prev[activeCourse.id] ?? []), subMsg],
+      }));
+      saveMessageOffline(subMsg);
+    },
+    [activeCourse, messagesByCourse, profile.uid],
+  );
+
+  const handleWidgetSolved = useCallback(
+    (widgetId: string) => {
+      if (solvedWidgetIdsRef.current.has(widgetId)) return;
+      solvedWidgetIdsRef.current.add(widgetId);
+      const targetCourse = activeCourse;
+      if (!targetCourse || targetCourse.id === NEW_SESSION_ID) return;
+
+      const updatedCourse: Course = {
+        ...targetCourse,
+        mastery: Math.min(100, targetCourse.mastery + 5),
+        updatedAt: Date.now(),
+      };
+      const mergedCourses = [
+        updatedCourse,
+        ...courses.filter((c) => c.id !== targetCourse.id),
+      ].sort((a, b) => b.updatedAt - a.updatedAt);
+
+      setCourses(mergedCourses);
+      saveCourseOffline(updatedCourse);
+
+      setProfile((prev) => {
+        const next: UserProfile = {
+          ...prev,
+          xp: prev.xp + 15,
+          streakDays: Math.max(1, prev.streakDays),
+          studyMinutes: prev.studyMinutes + 2,
+          updatedAt: Date.now(),
+        };
+        saveLocalProfileSnapshot(next);
+        if (!next.isGuest) {
+          syncLeaderboardInFirestore({
+            uid: next.uid,
+            displayName: next.displayName,
+            topSubject: updatedCourse.subject,
+            xp: next.xp,
+            streakDays: next.streakDays,
+            masteryAvg: next.masteryAvg,
+            coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
+            updatedAt: Date.now(),
+          }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [activeCourse, courses],
+  );
+
   const handleStartNewSession = useCallback(
     async (subject: string, prompt: string) => {
-      const title = deriveSessionTitle(subject, prompt);
+      const title = deriveFallbackTitle(subject, prompt);
       const newCourse = createCourseRecord(title, subject);
       setHeroSending(true);
       setHeroError(null);
@@ -572,22 +843,26 @@ export default function App() {
   const handleAddHighlight = useCallback(
     (excerpt: string, color: HighlightColor) => {
       if (!activeCourse) return;
+      const targetCourse =
+        activeCourse.id === NEW_SESSION_ID ? courses[0] ?? activeCourse : activeCourse;
+      const safeCourseId =
+        targetCourse.id === NEW_SESSION_ID ? 'general_study' : targetCourse.id;
       const note: HighlightNote = {
-        id: `hl_${Date.now()}`,
+        id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         ownerId: profile.uid,
-        courseId: activeCourse.id,
-        courseTitle: activeCourse.title,
+        courseId: safeCourseId,
+        courseTitle: targetCourse.title,
         excerpt: excerpt.slice(0, 2000),
         color,
         createdAt: Date.now(),
       };
       setHighlights((prev) => [note, ...prev]);
       saveHighlightOffline(note);
-      if (!profile.isGuest) {
+      if (!profile.isGuest && safeCourseId !== 'general_study') {
         createHighlightInFirestore(note).catch(() => {});
       }
     },
-    [activeCourse, profile.isGuest, profile.uid],
+    [activeCourse, courses, profile.isGuest, profile.uid],
   );
 
   const handleDeleteHighlight = useCallback(
@@ -617,7 +892,6 @@ export default function App() {
     saveLocalProfileSnapshot(guest);
   };
 
-  // Horizontal Swipe Gesture Navigation across main sections
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
     const insideBoard = Boolean(target?.closest('[data-testid="whiteboard-canvas"]'));
@@ -661,24 +935,21 @@ export default function App() {
         onTouchEnd={handleTouchEnd}
         className="min-h-screen flex flex-col bg-[#F4F4F6] dark:bg-[#0B0B0D] text-neutral-950 dark:text-neutral-50 transition-colors"
       >
-        {/* Borderless Translucent Top Bar with Vertical Foggy Outro (Hidden inside Chat Studio) */}
+        {/* Minimalist Top Bar with Custom Book BrandLogo & Direct Google Sign-In */}
         {section !== 'studio' && (
           <header className="sticky top-0 z-30">
             <div className="h-[54px] md:h-16 bg-[#F4F4F6]/90 dark:bg-[#0B0B0D]/90 backdrop-blur-xl">
-              <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
-                {/* Brand Mark */}
+              <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
                 <button
                   type="button"
                   onClick={() => handleSectionSelect('home')}
                   className="inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-neutral-950 dark:text-white whitespace-nowrap shrink-0"
                 >
-                  <span className="w-8 h-8 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center text-xs font-bold">
-                    E
-                  </span>
+                  <BrandLogo className="w-8 h-8" />
                   <span>Epique Study</span>
                 </button>
 
-                {/* Desktop Borderless Segmented Capsule Nav */}
+                {/* Desktop Segmented Capsule Nav */}
                 <nav
                   aria-label="Primary navigation"
                   className="hidden md:flex items-center gap-1 rounded-full bg-white dark:bg-[#16161A] p-1 text-xs font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.04)]"
@@ -716,8 +987,20 @@ export default function App() {
                   })}
                 </nav>
 
-                {/* Compact Actions: Theme Toggle + Circular Avatar/Settings */}
-                <div className="flex items-center gap-2 shrink-0">
+                {/* Compact Actions: Google Sign-In, Theme Toggle, Settings */}
+                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                  {profile.isGuest && (
+                    <button
+                      type="button"
+                      onClick={handleSignInGoogle}
+                      aria-label="Sign in with Google"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-[11px] sm:text-xs font-semibold shadow-xs hover:opacity-90 transition-opacity whitespace-nowrap"
+                    >
+                      <LogIn className="w-3.5 h-3.5" />
+                      <span>Sign in</span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -749,12 +1032,26 @@ export default function App() {
                 </div>
               </div>
             </div>
-            {/* Vertical Foggy Outro Margin Below Top Header */}
             <div
               aria-hidden="true"
               className="pointer-events-none h-5 bg-gradient-to-b from-[#F4F4F6]/90 via-[#F4F4F6]/45 to-transparent dark:from-[#0B0B0D]/90 dark:via-[#0B0B0D]/45 dark:to-transparent"
             />
           </header>
+        )}
+
+        {authError && section !== 'profile' && (
+          <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 mb-2">
+            <div className="rounded-2xl bg-red-50 dark:bg-red-950/40 px-4 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={() => setAuthError(null)}
+                className="font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Main Content Viewport */}
@@ -776,9 +1073,16 @@ export default function App() {
               {section === 'home' && (
                 <HomeView
                   courses={courses}
+                  syllabus={settings.syllabus}
+                  sortBy={settings.courseSortBy}
+                  onChangeSortBy={(courseSortBy) => handleUpdateSettings({ courseSortBy })}
+                  onChangeSyllabus={(syllabus) => handleUpdateSettings({ syllabus })}
                   onSelectCourse={handleSelectCourse}
                   onCreateCourse={handleCreateCourse}
                   onStartNewSession={handleStartNewSession}
+                  onRenameCourse={handleRenameCourse}
+                  onDeleteCourse={handleDeleteCourse}
+                  onReorderCourse={handleReorderCourse}
                   userName={profile.displayName}
                 />
               )}
@@ -789,10 +1093,18 @@ export default function App() {
                   isFreshDraft={activeCourse.id === NEW_SESSION_ID}
                   savedCourses={courses}
                   messages={messagesByCourse[activeCourse.id] ?? []}
+                  courseHighlights={highlights.filter(
+                    (h) => h.courseId === activeCourse.id || h.courseId === 'general_study',
+                  )}
                   settings={settings}
                   onChangeDraftSubject={setDraftSubject}
                   onStartFreshChat={handleOpenFreshStudio}
                   onSelectSavedCourse={handleSelectCourse}
+                  onLoadSubtopicLesson={handleLoadSubtopicLesson}
+                  onWidgetSolved={handleWidgetSolved}
+                  onRenameCourse={handleRenameCourse}
+                  onDeleteCourse={handleDeleteCourse}
+                  onLogStudyMinutes={handleLogStudyMinutes}
                   onSendMessage={(prompt, img, opts) =>
                     sendMessageToCourse(activeCourse, prompt, img, opts)
                   }
@@ -809,7 +1121,13 @@ export default function App() {
               )}
 
               {section === 'ranks' && (
-                <LeaderboardView entries={combinedLeaderboard} currentUid={profile.uid} />
+                <LeaderboardView
+                  entries={combinedLeaderboard}
+                  currentUid={profile.uid}
+                  isGuest={profile.isGuest}
+                  onSignInGoogle={handleSignInGoogle}
+                  hasRemoteEntries={hasRemoteLeaderboard}
+                />
               )}
 
               {section === 'profile' && (
@@ -842,7 +1160,7 @@ export default function App() {
           </AnimatePresence>
         </main>
 
-        {/* Minimalist Compact Desktop Footer with Top Vertical Foggy Outro */}
+        {/* Minimalist Compact Desktop Footer */}
         {section !== 'studio' && (
           <footer className="hidden md:block bg-gradient-to-b from-transparent via-[#F4F4F6]/80 to-[#F4F4F6] dark:via-[#0B0B0D]/80 dark:to-[#0B0B0D] pt-6">
             <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
@@ -883,7 +1201,7 @@ export default function App() {
           </footer>
         )}
 
-        {/* Bottom Vertical Foggy Outro Veil & Floating Mobile Pill Tab Bar (Hidden in Chat Studio) */}
+        {/* Bottom Vertical Foggy Outro Veil & Floating Mobile Pill Tab Bar */}
         {section !== 'studio' && (
           <>
             <div

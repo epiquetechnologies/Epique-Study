@@ -1,6 +1,6 @@
-import React from 'react';
-import { Moon, Sun, X } from 'lucide-react';
-import type { AppSettings } from '../types/study';
+import React, { useEffect, useState } from 'react';
+import { Moon, Sun, Volume2, X } from 'lucide-react';
+import type { AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
@@ -10,13 +10,98 @@ interface SettingsModalProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
 }
 
+const SYLLABUS_OPTIONS: SyllabusBoard[] = ['ZIMSEC', 'Cambridge IGCSE', 'IB Diploma', 'General'];
+
+const GEMINI_VOICE_OPTIONS = [
+  { id: 'Kore', label: 'Kore — Warm Clear Tutor' },
+  { id: 'Puck', label: 'Puck — Energetic Guide' },
+  { id: 'Charon', label: 'Charon — Calm Professor' },
+  { id: 'Fenrir', label: 'Fenrir — Deep Authoritative' },
+  { id: 'Zephyr', label: 'Zephyr — Bright Articulation' },
+];
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   onClose,
   settings,
   onUpdateSettings,
 }) => {
+  const [browserVoices, setBrowserVoices] = useState<string[]>([]);
+  const [hasElevenLabs, setHasElevenLabs] = useState(false);
+  const [testingVoice, setTestingVoice] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    fetch('/api/ai/tts/capabilities')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.elevenlabs === 'boolean') {
+          setHasElevenLabs(data.elevenlabs);
+        }
+      })
+      .catch(() => {});
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const loadVoices = () => {
+        const list = window.speechSynthesis
+          .getVoices()
+          .map((v) => v.name)
+          .filter(Boolean)
+          .slice(0, 12);
+        if (list.length > 0) setBrowserVoices(list);
+      };
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+  }, [open]);
+
   if (!open) return null;
+
+  const handleTestVoice = async () => {
+    setTestingVoice(true);
+    const sample = 'Welcome to Epique Study. Let us explore this concept clearly step by step.';
+    try {
+      if (settings.ttsProvider !== 'browser') {
+        const resp = await fetch('/api/ai/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: sample,
+            provider: settings.ttsProvider,
+            voice: settings.ttsVoice,
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as { mimeType?: string; base64Audio?: string };
+          if (data.base64Audio && data.mimeType) {
+            const audio = new Audio(`data:${data.mimeType};base64,${data.base64Audio}`);
+            audio.playbackRate = settings.voiceRate;
+            audio.onended = () => setTestingVoice(false);
+            audio.onerror = () => setTestingVoice(false);
+            await audio.play();
+            return;
+          }
+        }
+      }
+    } catch {
+      // Fallback to browser synthesis
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(sample);
+      const match = window.speechSynthesis
+        .getVoices()
+        .find((v) => v.name === settings.ttsVoice);
+      if (match) utter.voice = match;
+      utter.rate = settings.voiceRate;
+      utter.onend = () => setTestingVoice(false);
+      utter.onerror = () => setTestingVoice(false);
+      window.speechSynthesis.speak(utter);
+    } else {
+      setTestingVoice(false);
+    }
+  };
 
   return (
     <div
@@ -25,7 +110,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-label="Studio Settings"
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
     >
-      <div className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] bg-white dark:bg-[#16161A] p-6 shadow-2xl space-y-6">
+      <div className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-[28px] bg-white dark:bg-[#16161A] p-6 shadow-2xl space-y-5 max-h-[90dvh] overflow-y-auto no-scrollbar">
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-bold text-neutral-950 dark:text-white">
             Epique Study Settings
@@ -38,6 +123,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Preferred Syllabus Dropdown */}
+        <div className="space-y-2">
+          <label
+            htmlFor="settings-syllabus-select"
+            className="block text-xs font-semibold text-neutral-500 dark:text-neutral-400"
+          >
+            Preferred Examination Syllabus
+          </label>
+          <select
+            id="settings-syllabus-select"
+            value={settings.syllabus}
+            onChange={(e) => onUpdateSettings({ syllabus: e.target.value as SyllabusBoard })}
+            className="w-full rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] px-4 py-2.5 text-sm font-semibold text-neutral-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
+          >
+            {SYLLABUS_OPTIONS.map((board) => (
+              <option key={board} value={board}>
+                {board}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Theme Switcher */}
@@ -73,6 +180,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
+        {/* TTS Provider & Voice Customization */}
+        <div className="space-y-2.5 rounded-2xl bg-[#F8F8FA] dark:bg-[#1E1E24] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+              Tutor Voice & TTS Provider
+            </span>
+            <button
+              type="button"
+              onClick={handleTestVoice}
+              disabled={testingVoice}
+              className="inline-flex items-center gap-1 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 py-1 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              <Volume2 className="w-3 h-3" />
+              {testingVoice ? 'Playing...' : 'Test Voice'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label
+                htmlFor="settings-tts-provider"
+                className="block text-[11px] text-neutral-500 dark:text-neutral-400 mb-1"
+              >
+                TTS Engine
+              </label>
+              <select
+                id="settings-tts-provider"
+                value={settings.ttsProvider}
+                onChange={(e) => {
+                  const nextProv = e.target.value as TtsProvider;
+                  const nextVoice =
+                    nextProv === 'gemini'
+                      ? 'Kore'
+                      : nextProv === 'browser'
+                        ? browserVoices[0] || 'Default'
+                        : 'EXAVITQu4vr4xnSDxMaL';
+                  onUpdateSettings({ ttsProvider: nextProv, ttsVoice: nextVoice });
+                }}
+                className="w-full rounded-xl bg-white dark:bg-[#26262E] px-3 py-2 text-xs font-semibold text-neutral-950 dark:text-white focus:outline-none"
+              >
+                <option value="gemini">Gemini Studio Neural</option>
+                <option value="browser">Device Browser Speech</option>
+                <option value="elevenlabs" disabled={!hasElevenLabs}>
+                  ElevenLabs {!hasElevenLabs ? '(Server Key Unset)' : ''}
+                </option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="settings-tts-voice"
+                className="block text-[11px] text-neutral-500 dark:text-neutral-400 mb-1"
+              >
+                Voice Profile
+              </label>
+              {settings.ttsProvider === 'gemini' ? (
+                <select
+                  id="settings-tts-voice"
+                  value={settings.ttsVoice}
+                  onChange={(e) => onUpdateSettings({ ttsVoice: e.target.value })}
+                  className="w-full rounded-xl bg-white dark:bg-[#26262E] px-3 py-2 text-xs font-semibold text-neutral-950 dark:text-white focus:outline-none"
+                >
+                  {GEMINI_VOICE_OPTIONS.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              ) : settings.ttsProvider === 'browser' ? (
+                <select
+                  id="settings-tts-voice"
+                  value={settings.ttsVoice}
+                  onChange={(e) => onUpdateSettings({ ttsVoice: e.target.value })}
+                  className="w-full rounded-xl bg-white dark:bg-[#26262E] px-3 py-2 text-xs font-semibold text-neutral-950 dark:text-white focus:outline-none"
+                >
+                  {browserVoices.length === 0 ? (
+                    <option value="Default">System Default Voice</option>
+                  ) : (
+                    browserVoices.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))
+                  )}
+                </select>
+              ) : (
+                <select
+                  id="settings-tts-voice"
+                  value={settings.ttsVoice}
+                  onChange={(e) => onUpdateSettings({ ttsVoice: e.target.value })}
+                  className="w-full rounded-xl bg-white dark:bg-[#26262E] px-3 py-2 text-xs font-semibold text-neutral-950 dark:text-white focus:outline-none"
+                >
+                  <option value="EXAVITQu4vr4xnSDxMaL">Sarah — Clear Scholar</option>
+                  <option value="21m00Tcm4TlvDq8ikWAM">Rachel — Warm Educator</option>
+                  <option value="pNInz6obpgDQGcFmaJgB">Adam — Crisp Lecturer</option>
+                </select>
+              )}
+            </div>
+          </div>
+        </div>
+
         {/* Toggles */}
         <div className="space-y-3">
           {(
@@ -85,12 +293,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {
                 key: 'autoDrawDiagrams',
                 label: 'Auto-Draw Live Diagrams',
-                desc: 'Illustrate algebra, physics & geography visuals automatically',
+                desc: 'Illustrate anatomy, algebra, physics & geography automatically',
               },
               {
                 key: 'autoSpeak',
                 label: 'Auto-Speak Replies',
-                desc: 'Narrate new tutor messages via voice output',
+                desc: 'Narrate new tutor messages via selected TTS voice',
               },
               {
                 key: 'autoCacheOffline',

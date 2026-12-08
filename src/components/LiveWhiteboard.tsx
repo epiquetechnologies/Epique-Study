@@ -97,7 +97,8 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   const [zoom, setZoom] = useState<number>(1);
   const [localStencil, setLocalStencil] = useState<DiagramSpec | null>(null);
   const [visibleSteps, setVisibleSteps] = useState<number>(0);
-  const [isAnimating, setIsAnimating] = useState<boolean>(true);
+  const [isAnimating, setIsAnimating] = useState<boolean>(false);
+  const [replayNonce, setReplayNonce] = useState<number>(0);
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 2>(1);
   const [showGrid, setShowGrid] = useState<boolean>(true);
   const [notes, setNotes] = useState<UserNote[]>([]);
@@ -106,6 +107,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   const [historyStack, setHistoryStack] = useState<ImageData[]>([]);
   const [hasUserInk, setHasUserInk] = useState(false);
 
+  const boardId = React.useId().replace(/:/g, '');
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const drawingRef = useRef(false);
@@ -114,10 +116,13 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
 
   const activeDiagram = diagram ?? localStencil;
   const totalSteps = activeDiagram?.steps.length ?? 0;
+  const diagramFingerprint = activeDiagram
+    ? `${activeDiagram.title}|${activeDiagram.steps.length}|${activeDiagram.steps[0]?.id ?? ''}`
+    : 'none';
 
   useEffect(() => {
     setLocalStencil(null);
-  }, [courseId, diagram]);
+  }, [courseId, diagramFingerprint]);
 
   useEffect(() => {
     setInkColor((prev) => {
@@ -128,7 +133,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   }, [theme]);
 
   useEffect(() => {
-    if (!activeDiagram || activeDiagram.steps.length === 0) {
+    if (!activeDiagram || totalSteps === 0) {
       setVisibleSteps(0);
       setIsAnimating(false);
       return;
@@ -138,26 +143,34 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) {
-      setVisibleSteps(activeDiagram.steps.length);
+      setVisibleSteps(totalSteps);
       setIsAnimating(false);
       return;
     }
 
-    setVisibleSteps(1);
+    setVisibleSteps(replayNonce > 0 ? 1 : Math.min(2, totalSteps));
     setIsAnimating(true);
-  }, [activeDiagram]);
+  }, [diagramFingerprint, replayNonce, totalSteps]);
 
   useEffect(() => {
-    if (!isAnimating || !activeDiagram) return;
-    if (visibleSteps >= activeDiagram.steps.length) {
-      setIsAnimating(false);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      setVisibleSteps((s) => Math.min(activeDiagram.steps.length, s + 1));
-    }, speedMultiplier === 2 ? 70 : 140);
-    return () => window.clearTimeout(timer);
-  }, [isAnimating, visibleSteps, activeDiagram, speedMultiplier]);
+    if (!isAnimating || !activeDiagram || totalSteps === 0) return;
+    const stepMs = speedMultiplier === 2 ? 35 : 70;
+    const interval = window.setInterval(() => {
+      setVisibleSteps((curr) => {
+        if (curr >= totalSteps) {
+          setIsAnimating(false);
+          window.clearInterval(interval);
+          return totalSteps;
+        }
+        const next = Math.min(totalSteps, curr + 1);
+        if (next >= totalSteps) {
+          setIsAnimating(false);
+        }
+        return next;
+      });
+    }, stepMs);
+    return () => window.clearInterval(interval);
+  }, [isAnimating, diagramFingerprint, totalSteps, speedMultiplier, replayNonce]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -463,14 +476,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
     };
 
     const wrapMotion = (node: React.ReactNode) => (
-      <motion.g
-        key={step.id || idx}
-        initial={{ opacity: 0, scale: 0.98 }}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.22, ease: 'easeOut' }}
-      >
-        {node}
-      </motion.g>
+      <g key={`${step.id || idx}-${idx}`}>{node}</g>
     );
 
     if (
@@ -510,7 +516,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
       step.x2 !== undefined &&
       step.y2 !== undefined
     ) {
-      const markerId = `arrow-${idx}`;
+      const markerId = `${boardId}-arrow-${idx}`;
       const isVertical = Math.abs(step.x2 - step.x1) < 12;
       const labelX = isVertical ? step.x2 + 12 : (step.x1 + step.x2) / 2 + 6;
       const labelY = isVertical
@@ -685,6 +691,59 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
       );
     }
 
+    if (
+      step.kind === 'ellipse' &&
+      step.cx !== undefined &&
+      step.cy !== undefined &&
+      step.rx !== undefined &&
+      step.ry !== undefined
+    ) {
+      const transform = step.rotation
+        ? `rotate(${step.rotation} ${step.cx} ${step.cy})`
+        : undefined;
+      return wrapMotion(
+        <>
+          <ellipse
+            cx={step.cx}
+            cy={step.cy}
+            rx={step.rx}
+            ry={step.ry}
+            transform={transform}
+            stroke={stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            fill={step.fill || 'none'}
+          />
+          {step.label && (
+            <text x={step.cx} y={step.cy + 4} textAnchor="middle" {...textLabelProps}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
+    if (step.kind === 'path' && step.d) {
+      return wrapMotion(
+        <>
+          <path
+            d={step.d}
+            stroke={stroke}
+            strokeWidth={width}
+            strokeDasharray={dash}
+            fill={step.fill || 'none'}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          {step.label && step.x1 !== undefined && step.y1 !== undefined && (
+            <text x={step.x1} y={step.y1} {...textLabelProps}>
+              {step.label}
+            </text>
+          )}
+        </>,
+      );
+    }
+
     if (step.kind === 'text' && step.x1 !== undefined && step.y1 !== undefined && step.label) {
       return wrapMotion(
         <text x={step.x1} y={step.y1} {...textLabelProps} fontSize={13.5}>
@@ -716,8 +775,15 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => setIsAnimating((p) => !p)}
+                onClick={() => {
+                  if (visibleSteps >= totalSteps) {
+                    setReplayNonce((n) => n + 1);
+                  } else {
+                    setIsAnimating((p) => !p);
+                  }
+                }}
                 aria-label={isAnimating ? 'Pause live diagram drawing' : 'Play live diagram drawing'}
+                title={isAnimating ? 'Pause animation' : 'Play animation'}
                 className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#26262E] text-neutral-800 dark:text-neutral-100 shadow-xs hover:opacity-80 transition-opacity"
               >
                 {isAnimating ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -727,8 +793,10 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
                 onClick={() => {
                   setVisibleSteps(1);
                   setIsAnimating(true);
+                  setReplayNonce((n) => n + 1);
                 }}
-                aria-label="Replay diagram animation"
+                aria-label="Replay diagram animation from step 1"
+                title="Replay diagram from step 1"
                 className="inline-flex items-center justify-center w-8 h-8 rounded-full bg-white dark:bg-[#26262E] text-neutral-800 dark:text-neutral-100 shadow-xs hover:opacity-80 transition-opacity"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -879,6 +947,13 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               <button
                 type="button"
+                onClick={() => setLocalStencil(PRESET_DIAGRAMS.humanHeart)}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
+              >
+                Human Heart
+              </button>
+              <button
+                type="button"
                 onClick={() => setLocalStencil(PRESET_DIAGRAMS.quadraticParabola)}
                 className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
               >
@@ -897,6 +972,13 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
                 className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
               >
                 Calculus Integral
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocalStencil(PRESET_DIAGRAMS.csBinarySearch)}
+                className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
+              >
+                Binary Search
               </button>
             </div>
           </div>

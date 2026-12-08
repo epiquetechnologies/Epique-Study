@@ -350,43 +350,57 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                     Tap Highlight on any tutor explanation to save key takeaways here.
                   </p>
                 ) : (
-                  highlights.map((hl) => (
-                    <div
-                      key={hl.id}
-                      className="rounded-2xl bg-[#F6F6F8] dark:bg-[#202026] px-4 py-3 flex items-start justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
-                          {hl.courseTitle}
-                        </p>
-                        <p className="mt-1 text-xs sm:text-sm text-neutral-900 dark:text-neutral-100 leading-relaxed">
-                          {hl.excerpt}
-                        </p>
+                  highlights.map((hl) => {
+                    const pillColor =
+                      hl.color === 'amber'
+                        ? 'bg-amber-200/75 text-amber-950 dark:bg-amber-400/25 dark:text-amber-100'
+                        : hl.color === 'emerald'
+                          ? 'bg-emerald-200/75 text-emerald-950 dark:bg-emerald-400/25 dark:text-emerald-100'
+                          : hl.color === 'cobalt'
+                            ? 'bg-sky-200/75 text-sky-950 dark:bg-sky-400/25 dark:text-sky-100'
+                            : 'bg-neutral-300/70 text-neutral-950 dark:bg-neutral-600/45 dark:text-white';
+                    return (
+                      <div
+                        key={hl.id}
+                        className="rounded-3xl bg-[#F6F6F8] dark:bg-[#202026] px-4 py-3 flex items-start justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-1.5">
+                          <p className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+                            {hl.courseTitle}
+                          </p>
+                          <p className="text-xs sm:text-sm leading-relaxed">
+                            <span
+                              className={`inline rounded-2xl px-2.5 py-1 box-decoration-clone font-medium ${pillColor}`}
+                            >
+                              {hl.excerpt}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => copyExcerpt(hl.id, hl.excerpt)}
+                            aria-label={`Copy highlight from ${hl.courseTitle}`}
+                            className="w-8 h-8 rounded-full inline-flex items-center justify-center hover:bg-white dark:hover:bg-neutral-800"
+                          >
+                            {copiedId === hl.id ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteHighlight(hl.id)}
+                            aria-label={`Delete highlight from ${hl.courseTitle}`}
+                            className="w-8 h-8 rounded-full inline-flex items-center justify-center text-neutral-500 hover:text-red-600 hover:bg-white dark:hover:bg-neutral-800"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => copyExcerpt(hl.id, hl.excerpt)}
-                          aria-label={`Copy highlight from ${hl.courseTitle}`}
-                          className="w-8 h-8 rounded-full inline-flex items-center justify-center hover:bg-white dark:hover:bg-neutral-800"
-                        >
-                          {copiedId === hl.id ? (
-                            <Check className="w-3.5 h-3.5" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteHighlight(hl.id)}
-                          aria-label={`Delete highlight from ${hl.courseTitle}`}
-                          className="w-8 h-8 rounded-full inline-flex items-center justify-center text-neutral-500 hover:text-red-600 hover:bg-white dark:hover:bg-neutral-800"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </motion.div>

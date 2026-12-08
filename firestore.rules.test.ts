@@ -40,5 +40,5 @@ test('Dirty Dozen constraints: PII isolation, email verification, and size limit
   assert.match(rules, /request\.auth\.token\.email_verified == true/);
   assert.match(rules, /isValidId\(id\)/);
   assert.ok(!blueprint.entities.LeaderboardEntry.properties.email);
-  assert.match(rules, /diagram\.steps\.size\(\) <= 40/);
+  assert.match(rules, /diagram\.steps\.size\(\) <= 60/);
 });
