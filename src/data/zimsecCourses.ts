@@ -2544,7 +2544,6 @@ export const ZIMSEC_COURSES: Course[] = ZIMSEC_TOPIC_SEEDS.map((seed, index) => 
     subject: seed.subject,
     summary: seed.summary,
     coverImage: COVERS[seed.subject],
-    mastery: 0,
     messageCount: 1,
     offlineCached: true,
     syllabus: 'ZIMSEC',
@@ -2569,7 +2568,7 @@ export const ZIMSEC_SEED_MESSAGES: Record<string, StudyMessage[]> = Object.fromE
       diagram: first?.diagram,
       keywords: first?.keywords,
       widgets: first?.widgets,
-      predictiveTip: `Review all ${course.subtopics?.length ?? 5} ZIMSEC subtopics in this chapter to build mastery.`,
+      predictiveTip: `Review all ${course.subtopics?.length ?? 5} ZIMSEC subtopics in this chapter to strengthen long-term retention.`,
       createdAt: course.updatedAt,
     };
     return [course.id, [msg]];

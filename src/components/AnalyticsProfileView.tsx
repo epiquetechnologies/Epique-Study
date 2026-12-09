@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Copy,
   Database,
+  Flame,
   LogIn,
   LogOut,
   Trash2,
@@ -13,8 +14,8 @@ import {
 } from 'lucide-react';
 import type { Course, HighlightNote, UserProfile } from '../types/study';
 import {
-  calculateMasteryTrajectory,
-  forecastCourseMastery,
+  calculateXpTrajectory,
+  forecastCourseReview,
 } from '../utils/analytics';
 
 interface AnalyticsProfileViewProps {
@@ -32,6 +33,40 @@ interface AnalyticsProfileViewProps {
 
 type ProfileDropdown = 'analytics' | 'highlights' | 'storage' | null;
 
+interface CurvePoint {
+  x: number;
+  y: number;
+  xpProjected: number;
+  xpBaseline: number;
+  dayLabel: string;
+}
+
+/**
+ * Converts discrete points into a smooth cubic-Bezier SVG path (Catmull-Rom spline)
+ * so the XP trajectory curves organically without linear corners or point markers.
+ */
+function buildSmoothBezierPath(points: Array<{ x: number; y: number }>): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  if (points.length === 2) return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
+
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
   profile,
   courses,
@@ -48,6 +83,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
+  const [focusedDayIdx, setFocusedDayIdx] = useState<number | null>(null);
 
   const subjectOptions = useMemo(() => {
     const s = new Set(courses.map((c) => c.subject));
@@ -63,30 +99,66 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
   );
 
   const trajectory = useMemo(
-    () => calculateMasteryTrajectory(scopedCourses, profile.studyMinutes),
-    [scopedCourses, profile.studyMinutes],
+    () => calculateXpTrajectory(profile.xp, profile.streakDays, profile.studyMinutes),
+    [profile.xp, profile.streakDays, profile.studyMinutes],
   );
   const forecasts = useMemo(
-    () => forecastCourseMastery(scopedCourses),
+    () => forecastCourseReview(scopedCourses),
     [scopedCourses],
   );
 
   const chartW = 540;
-  const chartH = 165;
-  const padX = 28;
-  const padY = 18;
+  const chartH = 172;
+  const padX = 16;
+  const padTop = 18;
+  const padBottom = 14;
+  const innerH = chartH - padTop - padBottom;
 
-  const toPoints = (vals: number[]) =>
-    vals
-      .map((v, i) => {
-        const x = padX + (i / Math.max(1, vals.length - 1)) * (chartW - padX * 2);
-        const y = chartH - padY - (v / 100) * (chartH - padY * 2);
-        return `${x},${y}`;
-      })
-      .join(' ');
+  const { projectedPoints, baselinePoints } = useMemo(() => {
+    const allXp = trajectory.flatMap((t) => [t.projectedXp, t.baselineXp]);
+    const minXp = Math.min(...allXp);
+    const maxXp = Math.max(...allXp, minXp + 50);
+    const span = Math.max(1, maxXp - minXp);
 
-  const projectedLine = toPoints(trajectory.map((t) => t.projectedScore));
-  const baselineLine = toPoints(trajectory.map((t) => t.baselineScore));
+    const proj: CurvePoint[] = trajectory.map((pt, i) => {
+      const x = padX + (i / Math.max(1, trajectory.length - 1)) * (chartW - padX * 2);
+      const y = chartH - padBottom - ((pt.projectedXp - minXp) / span) * innerH;
+      return {
+        x,
+        y,
+        xpProjected: pt.projectedXp,
+        xpBaseline: pt.baselineXp,
+        dayLabel: pt.dayLabel,
+      };
+    });
+
+    const base = trajectory.map((pt, i) => {
+      const x = padX + (i / Math.max(1, trajectory.length - 1)) * (chartW - padX * 2);
+      const y = chartH - padBottom - ((pt.baselineXp - minXp) / span) * innerH;
+      return { x, y };
+    });
+
+    return { projectedPoints: proj, baselinePoints: base };
+  }, [trajectory, innerH]);
+
+  const projectedCurvePath = useMemo(() => buildSmoothBezierPath(projectedPoints), [projectedPoints]);
+  const baselineCurvePath = useMemo(() => buildSmoothBezierPath(baselinePoints), [baselinePoints]);
+
+  const areaFillPath = useMemo(() => {
+    if (projectedPoints.length < 2) return '';
+    const first = projectedPoints[0];
+    const last = projectedPoints[projectedPoints.length - 1];
+    const bottomY = chartH - padBottom;
+    return `${projectedCurvePath} L ${last.x.toFixed(1)} ${bottomY} L ${first.x.toFixed(1)} ${bottomY} Z`;
+  }, [projectedPoints, projectedCurvePath]);
+
+  const activePoint =
+    focusedDayIdx !== null && projectedPoints[focusedDayIdx]
+      ? projectedPoints[focusedDayIdx]
+      : projectedPoints[projectedPoints.length - 1];
+
+  const streakDaysFilled = Math.min(7, Math.max(0, profile.streakDays));
+  const weekLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
   const copyExcerpt = async (id: string, text: string) => {
     try {
@@ -117,7 +189,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
               {profile.displayName}
             </h1>
             <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {profile.isGuest ? 'Guest Study Mode · Local Sync' : 'Google Synced · Cloud Active'}
+              {profile.isGuest ? 'Guest Beta Preview · Local Sync' : 'Google Synced · Cloud Active'}
             </p>
           </div>
         </div>
@@ -151,13 +223,12 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
         </div>
       )}
 
-      {/* Compact 4-Metric KPI Strip (Default 0 for new users) */}
-      <section className="grid grid-cols-4 gap-2.5 sm:gap-3">
+      {/* Minimalist Geometric Numeric KPI Strip (Zero Mastery Denominator) */}
+      <section className="grid grid-cols-3 gap-2.5 sm:gap-3">
         {[
           { label: 'Total XP', value: profile.xp.toLocaleString() },
           { label: 'Streak', value: `${profile.streakDays}d` },
-          { label: 'Time', value: `${profile.studyMinutes}m` },
-          { label: 'Mastery', value: `${profile.masteryAvg}%` },
+          { label: 'Study Time', value: `${profile.studyMinutes}m` },
         ].map((stat) => (
           <div
             key={stat.label}
@@ -166,14 +237,14 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
               {stat.label}
             </p>
-            <p className="mt-0.5 text-base sm:text-xl font-bold text-neutral-950 dark:text-white font-tabular">
+            <p className="mt-0.5 text-lg sm:text-2xl font-bold text-neutral-950 dark:text-white font-digits">
               {stat.value}
             </p>
           </div>
         ))}
       </section>
 
-      {/* Dropdown 1: Predictive Mastery & Spaced Repetition */}
+      {/* Dropdown 1: Minimalist Monochrome Curvy XP Trajectory & Streak (No Dots) */}
       <section className="rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.04)] overflow-hidden">
         <button
           type="button"
@@ -183,14 +254,14 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
         >
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] flex items-center justify-center shrink-0">
-              <TrendingUp className="w-4 h-4 text-neutral-800 dark:text-neutral-200" />
+              <TrendingUp className="w-4 h-4 text-neutral-900 dark:text-white" />
             </span>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white truncate">
-                Predictive Mastery & Review Queue
+                XP Pace & Study Streak
               </h2>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-tabular truncate">
-                7-day goal {trajectory[trajectory.length - 1]?.projectedScore ?? 0}% · {forecasts.length} courses tracked
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits truncate">
+                7-day target {trajectory[trajectory.length - 1]?.projectedXp.toLocaleString() ?? 0} XP · {profile.streakDays}d streak · {forecasts.length} topics
               </p>
             </div>
           </div>
@@ -211,70 +282,158 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
               className="overflow-hidden"
             >
               <div className="px-5 pb-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Focus subject filter
-                  </span>
-                  <select
-                    value={selectedSubject}
-                    onChange={(e) => setSelectedSubject(e.target.value)}
-                    aria-label="Filter analytics by subject"
-                    className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:outline-none"
-                  >
-                    {subjectOptions.map((subj) => (
-                      <option key={subj} value={subj}>
-                        {subj}
-                      </option>
-                    ))}
-                  </select>
+                {/* Strictly Black & White Streak Bar + Subject Filter */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-black/[0.05] dark:border-white/[0.06]">
+                  <div className="flex items-center gap-3 pt-2">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Flame className="w-4 h-4 text-neutral-950 dark:text-white" />
+                      <span className="text-sm font-bold font-digits text-neutral-950 dark:text-white">
+                        {profile.streakDays}d
+                      </span>
+                      <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                        streak
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1" aria-label="7-day streak activity">
+                      {weekLabels.map((day, idx) => {
+                        const lit = idx < streakDaysFilled;
+                        return (
+                          <span
+                            key={`${day}-${idx}`}
+                            title={`Day ${idx + 1}`}
+                            className={`w-5 h-5 rounded-full text-[9px] font-bold font-digits inline-flex items-center justify-center transition-colors ${
+                              lit
+                                ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                                : 'bg-[#F4F4F6] text-neutral-400 dark:bg-[#222227] dark:text-neutral-500'
+                            }`}
+                          >
+                            {day}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex items-center gap-2">
+                    <select
+                      value={selectedSubject}
+                      onChange={(e) => setSelectedSubject(e.target.value)}
+                      aria-label="Filter study topics by subject"
+                      className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:outline-none"
+                    >
+                      {subjectOptions.map((subj) => (
+                        <option key={subj} value={subj}>
+                          {subj}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
 
-                <div className="w-full overflow-hidden">
-                  <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-40">
-                    {[25, 50, 75, 100].map((tick) => {
-                      const y = chartH - padY - (tick / 100) * (chartH - padY * 2);
+                {/* Live Monochrome Readout Strip */}
+                {activePoint && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
+                    <div className="flex items-center gap-3">
+                      <span className="font-semibold text-neutral-500 dark:text-neutral-400">
+                        {activePoint.dayLabel}
+                      </span>
+                      <span className="font-digits font-bold text-neutral-950 dark:text-white text-sm">
+                        {activePoint.xpProjected.toLocaleString()} XP
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[11px] text-neutral-500 dark:text-neutral-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-0.5 bg-[#141416] dark:bg-white" />
+                        Streak pace
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-3 h-0.5 border-b border-dashed border-neutral-400" />
+                        Casual pace
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Minimalist Black & White Curvy Graph — Zero Point Dots */}
+                <div className="w-full overflow-hidden text-[#141416] dark:text-white">
+                  <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-44 select-none">
+                    <defs>
+                      <linearGradient id="xpMonoFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
+                        <stop offset="100%" stopColor="currentColor" stopOpacity="0.0" />
+                      </linearGradient>
+                    </defs>
+
+                    {[0.25, 0.5, 0.75, 1].map((ratio) => {
+                      const y = chartH - padBottom - ratio * innerH;
                       return (
-                        <g key={tick}>
-                          <line
-                            x1={padX}
-                            y1={y}
-                            x2={chartW - padX}
-                            y2={y}
-                            stroke="currentColor"
-                            className="text-neutral-200 dark:text-neutral-800"
-                            strokeDasharray="4 4"
-                          />
-                          <text
-                            x={4}
-                            y={y + 3}
-                            fontSize="10"
-                            className="fill-neutral-400 font-tabular"
-                          >
-                            {tick}
-                          </text>
-                        </g>
+                        <line
+                          key={ratio}
+                          x1={padX}
+                          y1={y}
+                          x2={chartW - padX}
+                          y2={y}
+                          stroke="currentColor"
+                          strokeOpacity="0.08"
+                          strokeDasharray="4 4"
+                        />
                       );
                     })}
-                    <polyline
-                      fill="none"
-                      stroke="#9CA3AF"
-                      strokeWidth="2"
-                      strokeDasharray="5 5"
-                      points={baselineLine}
-                    />
-                    <polyline
+
+                    {/* Smooth Baseline Casual Pace Curve */}
+                    <path
+                      d={baselineCurvePath}
                       fill="none"
                       stroke="currentColor"
-                      className="text-neutral-950 dark:text-white"
-                      strokeWidth="3"
+                      strokeOpacity="0.32"
+                      strokeWidth="1.75"
+                      strokeDasharray="5 5"
                       strokeLinecap="round"
-                      strokeLinejoin="round"
-                      points={projectedLine}
                     />
+
+                    {/* Subtle Monochrome Gradient Area */}
+                    {areaFillPath && <path d={areaFillPath} fill="url(#xpMonoFill)" />}
+
+                    {/* Smooth Projected XP Curve (No Circles / Point Markers) */}
+                    <path
+                      d={projectedCurvePath}
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.8"
+                      strokeLinecap="round"
+                    />
+
+                    {/* Invisible column hit zones for smooth inspection without dots */}
+                    {projectedPoints.map((pt, i) => (
+                      <rect
+                        key={pt.dayLabel}
+                        x={pt.x - 28}
+                        y={0}
+                        width={56}
+                        height={chartH}
+                        fill="transparent"
+                        className="cursor-pointer"
+                        onMouseEnter={() => setFocusedDayIdx(i)}
+                        onClick={() => setFocusedDayIdx(i)}
+                      />
+                    ))}
                   </svg>
-                  <div className="flex items-center justify-between px-3 text-[11px] text-neutral-500 dark:text-neutral-400 font-tabular">
-                    {trajectory.map((pt) => (
-                      <span key={pt.dayLabel}>{pt.dayLabel}</span>
+
+                  <div className="flex items-center justify-between px-3 text-[11px] text-neutral-500 dark:text-neutral-400 font-digits">
+                    {trajectory.map((pt, idx) => (
+                      <button
+                        key={pt.dayLabel}
+                        type="button"
+                        onClick={() => setFocusedDayIdx(idx)}
+                        className={`transition-colors ${
+                          focusedDayIdx === idx
+                            ? 'font-bold text-neutral-950 dark:text-white'
+                            : 'hover:text-neutral-800 dark:hover:text-neutral-200'
+                        }`}
+                      >
+                        {pt.dayLabel}
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -291,11 +450,11 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                         <p className="text-xs sm:text-sm font-semibold text-neutral-950 dark:text-white truncate">
                           {item.title}
                         </p>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-tabular">
-                          Mastery {item.currentMastery}% → Projected {item.predicted7DayMastery}%
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits">
+                          {item.sessionCount} study notes · +{item.projectedXpGain} XP potential
                         </p>
                       </div>
-                      <span className="text-[11px] font-semibold font-tabular text-neutral-700 dark:text-neutral-300 shrink-0">
+                      <span className="text-[11px] font-semibold font-digits text-neutral-700 dark:text-neutral-300 shrink-0">
                         {item.reviewPriority} · {item.recommendedMinutes}m
                       </span>
                     </button>
@@ -323,7 +482,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
               <h2 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white truncate">
                 Saved Study Highlights
               </h2>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-tabular">
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits">
                 {highlights.length} saved notes
               </p>
             </div>
@@ -424,7 +583,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
               <h2 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white truncate">
                 Offline Storage & Cache
               </h2>
-              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-tabular">
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits">
                 {cachedCount} of {courses.length} courses cached locally
               </p>
             </div>

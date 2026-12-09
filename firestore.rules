@@ -36,11 +36,12 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'uid', 'displayName', 'themePreference', 'xp', 'streakDays',
-          'studyMinutes', 'masteryAvg', 'createdAt', 'updatedAt'
+          'studyMinutes', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'uid', 'displayName', 'avatarUrl', 'themePreference', 'xp',
-          'streakDays', 'studyMinutes', 'masteryAvg', 'createdAt', 'updatedAt'
+          'streakDays', 'studyMinutes', 'masteryAvg', 'betaUnlocked', 'betaCodeHash',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.uid == userId
@@ -51,7 +52,9 @@ service cloud.firestore {
         && data.xp is number && data.xp >= 0 && data.xp <= 10000000
         && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 36500
         && data.studyMinutes is number && data.studyMinutes >= 0 && data.studyMinutes <= 10000000
-        && data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100
+        && (!('masteryAvg' in data) || (data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100))
+        && (!('betaUnlocked' in data) || data.betaUnlocked is bool)
+        && (!('betaCodeHash' in data) || (data.betaCodeHash is string && data.betaCodeHash.size() <= 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -59,7 +62,7 @@ service cloud.firestore {
     function isValidCourse(data, userId, courseId) {
       return data.keys().hasAll([
           'id', 'ownerId', 'title', 'subject', 'summary', 'coverImage',
-          'mastery', 'messageCount', 'offlineCached', 'createdAt', 'updatedAt'
+          'messageCount', 'offlineCached', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'title', 'subject', 'summary', 'coverImage',
@@ -74,7 +77,7 @@ service cloud.firestore {
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
         && data.summary is string && data.summary.size() <= 400
         && data.coverImage is string && data.coverImage.size() <= 500
-        && data.mastery is number && data.mastery >= 0 && data.mastery <= 100
+        && (!('mastery' in data) || (data.mastery is number && data.mastery >= 0 && data.mastery <= 100))
         && data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 50000
         && data.offlineCached is bool
         && data.createdAt is timestamp
@@ -98,7 +101,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'ownerId', 'courseId', 'role', 'content', 'hasDiagram', 'diagram',
-          'predictiveTip', 'referenceImages', 'createdAt'
+          'predictiveTip', 'referenceImages', 'keywords', 'widgets', 'createdAt'
         ])
         && isValidId(data.id)
         && data.id == messageId
@@ -113,6 +116,8 @@ service cloud.firestore {
         && (!('diagram' in data) || isValidDiagram(data.diagram))
         && (!('predictiveTip' in data) || (data.predictiveTip is string && data.predictiveTip.size() <= 500))
         && (!('referenceImages' in data) || (data.referenceImages is list && data.referenceImages.size() <= 4))
+        && (!('keywords' in data) || (data.keywords is list && data.keywords.size() <= 10))
+        && (!('widgets' in data) || (data.widgets is list && data.widgets.size() <= 6))
         && data.createdAt is timestamp;
     }
 
@@ -138,7 +143,7 @@ service cloud.firestore {
     function isValidLeaderboardEntry(data, userId) {
       return data.keys().hasAll([
           'uid', 'displayName', 'topSubject', 'xp', 'streakDays',
-          'masteryAvg', 'coursesCompleted', 'updatedAt'
+          'coursesCompleted', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'uid', 'displayName', 'topSubject', 'xp', 'streakDays',
@@ -151,7 +156,7 @@ service cloud.firestore {
         && data.topSubject is string && data.topSubject.size() >= 1 && data.topSubject.size() <= 60
         && data.xp is number && data.xp >= 0 && data.xp <= 10000000
         && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 36500
-        && data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100
+        && (!('masteryAvg' in data) || (data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100))
         && data.coursesCompleted is number && data.coursesCompleted >= 0 && data.coursesCompleted <= 5000
         && data.updatedAt is timestamp;
     }
@@ -170,11 +175,12 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
+        && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'avatarUrl', 'themePreference', 'xp',
-          'streakDays', 'studyMinutes', 'masteryAvg', 'updatedAt'
+          'streakDays', 'studyMinutes', 'masteryAvg', 'betaUnlocked', 'betaCodeHash',
+          'createdAt', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -195,10 +201,10 @@ service cloud.firestore {
           && isValidCourse(incoming(), userId, courseId)
           && incoming().id == existing().id
           && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
+          && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'subject', 'coverImage', 'summary', 'mastery', 'messageCount', 'offlineCached', 'updatedAt'
+            'title', 'subject', 'coverImage', 'summary', 'mastery', 'messageCount', 'offlineCached', 'createdAt', 'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(courseId) && isVerifiedUser() && isOwner(userId);
 

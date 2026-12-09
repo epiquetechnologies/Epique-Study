@@ -10,6 +10,7 @@ import {
   normalizeDiagramSpec,
   pickFallbackPresetForPrompt,
 } from './src/utils/diagramEngine';
+import { createBetaStore, GUEST_TRIAL_MS } from './server/betaStore';
 
 const PORT = 3000;
 
@@ -78,7 +79,7 @@ const ALLOWED_IMAGE_MIMES = new Set([
 const UNSAFE_QUERY_RE =
   /\b(nsfw|porn|xxx|nude|naked|erotic|gore|beheading|suicide|self-harm|bomb|weapon\s*making|methamphetamine|cocaine)\b/i;
 
-const BASE_TUTOR_SYSTEM_INSTRUCTION = `You are Epique Study, an interactive, patient, strictly educational and child-safe AI teacher aligned to examination syllabi (ZIMSEC O/A-Level, Cambridge IGCSE, IB Diploma, and General).
+const BASE_TUTOR_SYSTEM_INSTRUCTION = `You are Epique Study Studio, an interactive, patient, strictly educational and child-safe AI teacher aligned to examination syllabi (ZIMSEC O/A-Level, Cambridge IGCSE, IB Diploma, and General).
 Safety & Curriculum Guardrail:
 - Only teach legitimate educational, scientific, mathematical, historical, literary, economic, computing, and study-skills material.
 - Refuse unsafe, explicit, violent, self-harm, illicit, or harmful requests politely and redirect to safe academic study.
@@ -100,10 +101,18 @@ Required JSON keys:
   - "sort_order": {"id","kind":"sort_order","title","badge?","accent","instruction","correctItems":[...],"explanation"}
   - "structured_breakdown": {"id","kind":"structured_breakdown","title","badge?","accent","markTotal":4,"steps":[{"label":"(a)","prompt":"...","answer":"..."}]}
   - "code_runner": {"id","kind":"code_runner","title","badge?","accent","language":"python"|"javascript"|"pseudocode"|"sql","code":"...","expectedOutput":"...","explanation":"...","hint":"..."} (PREFER for Computer Science!)
-  - "custom_widget": {"id","kind":"custom_widget","mode":"cards"|"compare"|"timeline"|"scenario","title","subtitle?","badge?","accent","items":[{"label":"...","detail":"...","formula?":"...","example?":"..."}],"takeaway?":"..."} (Craft dynamic flashcards, side-by-side comparisons, timelines, or what-if scenarios tailored to the lesson!)
+  - "custom_widget": {"id","kind":"custom_widget","mode":"cards"|"compare"|"timeline"|"scenario","title","subtitle?","badge?","accent","items":[{"label":"...","detail":"...","formula?":"...","example?":"..."}],"takeaway?":"..."}
+  - "dynamic_ui": {"id","kind":"dynamic_ui","title","subtitle?","badge?","accent","initialState":{"x":10},"elements":[{"id","type":"slider"|"toggle"|"stepper"|"button"|"input"|"select"|"meter"|"stat"|"callout","label","stateKey?","valueExpr?","min?","max?","step?","unit?","options?"}],"triggers":[{"id","on":"click"|"change"|"threshold","targetIdOrKey","conditionExpr?","instruction","sendDataKeys?","autoSendToAi":true|false}],"takeaway?"}
   Matching "accent" values: "emerald" (Biology/Geography), "cobalt" (Physics/CS), "violet" (Maths), "teal" (Chemistry), "amber" (History/English), "rose" (Economics).
-- "shouldDrawDiagram": boolean. BE PROACTIVE WITH THE WHITEBOARD! Set shouldDrawDiagram=true whenever a sketch, graph, curve, free-body force diagram, circuit, wave, anatomical cross-section, molecule, data structure trace, supply/demand shift, map/plate diagram, or step-by-step visual derivation helps the student understand—even if they did not explicitly ask you to draw. CRITICAL CONTRACT: NEVER say "on the whiteboard", "look at the whiteboard", or "check the board" in replyMarkdown unless shouldDrawDiagram=true AND a complete "diagram" object (8–20 primitives) is present in this same JSON!
-- "diagram": When shouldDrawDiagram=true, provide {"title","subject","caption","steps":[...]} in 800x520 SVG coordinates (x in [36,764], y in [36,484], +Y is downward so plot higher math Y values at smaller SVG Y!). Include 8–20 clear primitives using keys {"kind":"arrow"|"line"|"rect"|"ellipse"|"circle"|"polygon"|"curve"|"path"|"text","x1","y1","x2","y2","w","h","cx","cy","r","rx","ry","d","points":[{"x":...,"y":...}],"label","color"}. Never emit just 1 axis arrow for a graph!`;
+- "shouldDrawDiagram": boolean. Use the whiteboard SELECTIVELY (~75% when visual intuition clearly helps: coordinate graphs, parabolas, geometry, force vectors, circuits, anatomy cross-sections, molecules, CS trees/arrays, timelines, supply/demand curves). Set shouldDrawDiagram=false and omit "diagram" for quick definitions, grammar/literature advice, vocabulary, or conversational replies where prose or interactive widgets alone are clearer. CRITICAL CONTRACT: NEVER say "on the whiteboard", "look at the whiteboard", or "check the board" in replyMarkdown unless shouldDrawDiagram=true AND a complete "diagram" object (8–22 primitives) is present in this same JSON!
+- "diagram": When shouldDrawDiagram=true, craft publication-grade layered SVG vector illustrations inside the 800x520 SVG viewport (safe frame x in [48, 752], y in [42, 478]; +Y points DOWNWARD so higher mathematical values use SMALLER y). Apply this 4-Layer SVG Drawing Craftsmanship Blueprint:
+  1. Layer 1 — Axes, Grids & Structural Containers: Draw background reference axes, dashed datum/guide lines ("dashed":true), cell membranes, glassware/beaker outlines, or apparatus frames first in calm neutral strokes (#64748B or #171717, "strokeWidth":2).
+  2. Layer 2 — Smooth Primary Geometry, Multi-Point Curves & Organic Silhouettes:
+     - For ANY mathematical curve, parabola, trigonometric wave, decay curve, or economic supply/demand arc, NEVER pass just 2–3 points! Always sample 9–13 smooth points inside "kind":"curve" with "strokeWidth":3. Example wave/parabola: {"kind":"curve","points":[{"x":140,"y":120},{"x":190,"y":205},{"x":240,"y":275},{"x":290,"y":330},{"x":340,"y":365},{"x":390,"y":380},{"x":440,"y":365},{"x":490,"y":330},{"x":540,"y":275},{"x":590,"y":205},{"x":640,"y":120}],"color":"#2563EB","strokeWidth":3}.
+     - For organic anatomy, lenses, cells, lungs, hearts, mountains, or glassware, use closed SVG cubic Bezier paths "kind":"path" with soft translucent fills. Example organ/cell contour: {"kind":"path","d":"M 260 260 C 260 155 540 155 540 260 C 540 365 260 365 260 260 Z","color":"#059669","fill":"rgba(5,150,105,0.12)","strokeWidth":3}.
+  3. Layer 3 — Vectors, Forces, Angles & Highlights: Layer directional "kind":"arrow" steps ("strokeWidth":2.5–3) for motion/bloodflow/current/forces, "kind":"arc" for angle sweeps, and crisp "kind":"circle" ("r":5–7) markers for intercepts, vertices, nodes, or enzymes. Color convention: #2563EB (primary/input), #DC2626 (opposing/heat/oxygenated), #059669 (equilibrium/resultant), #D97706 (energy/catalyst/focus).
+  4. Layer 4 — Collision-Free Callouts: Place concise 1–5 word "kind":"text" labels in clean open whitespace, keeping labels separated by >= 28px vertically and >= 90px horizontally and away from line paths.
+  Allowed step fields: {"kind":"arrow"|"line"|"rect"|"ellipse"|"circle"|"arc"|"polygon"|"curve"|"path"|"text","x1","y1","x2","y2","w","h","cx","cy","r","rx","ry","startAngle","endAngle","d","points":[{"x":...,"y":...}],"label","color","fill","dashed","strokeWidth"}. Aim for 8–22 steps and NEVER emit just 1 axis arrow for a graph!`;
 
 function buildTutorSystemInstruction(toneRatio = 35): string {
   const ratio = Number.isFinite(toneRatio) ? Math.max(0, Math.min(100, Math.round(toneRatio))) : 35;
@@ -722,7 +731,7 @@ async function callOpenRouterBackup(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
         'HTTP-Referer': 'https://epiquestudy.app',
-        'X-Title': 'Epique Study',
+        'X-Title': 'Epique Study Studio',
       },
       body: JSON.stringify({
         model: 'meta-llama/llama-3.3-70b-instruct:free',
@@ -763,7 +772,7 @@ function generateEmergencyAutoRescue(
     imageSearchQuery: '',
     replyMarkdown: [
       `### ${cleanTitle}\n`,
-      `> **High-Demand Auto-Rescue Active**: Live Gemini AI servers are currently experiencing peak traffic spikes (\`503\`). Epique Study instantly prepared this comprehensive syllabus lesson so your study flow is not interrupted.\n`,
+      `> **High-Demand Auto-Rescue Active**: Live Gemini AI servers are currently experiencing peak traffic spikes (\`503\`). Epique Study Studio instantly prepared this comprehensive syllabus lesson so your study flow is not interrupted.\n`,
       `#### 1. Core Principles & Concept Breakdown`,
       `In **${subject}**, mastering **${cleanTitle}** requires understanding the foundational mechanisms, notation, and real-world applications under standard examination syllabi (ZIMSEC, Cambridge, IB).\n`,
       `Key conceptual takeaways:`,
@@ -968,12 +977,52 @@ async function generateTutorWithRetry(
   throw lastError;
 }
 
+const betaStore = createBetaStore();
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, app: 'Epique Study Studio' });
+  });
+
+  app.get('/api/beta/status', (req, res) => {
+    const betaToken = req.header('x-beta-token') || undefined;
+    const userUid = req.header('x-user-uid') || undefined;
+    const tokenData = betaStore.verifyToken(betaToken);
+    const hasUid = Boolean(userUid && /^[a-zA-Z0-9_-]{6,128}$/.test(userUid.trim()));
+    const now = Date.now();
+    const trialStartedAt = tokenData?.trialStartedAt ?? null;
+    const trialRemainingMs =
+      trialStartedAt !== null ? Math.max(0, GUEST_TRIAL_MS - Math.max(0, now - trialStartedAt)) : 0;
+
+    res.json({
+      unlocked: Boolean(tokenData || hasUid),
+      isGuest: !hasUid,
+      trialStartedAt,
+      trialRemainingMs: hasUid ? GUEST_TRIAL_MS : trialRemainingMs,
+      trialExpired: !hasUid && Boolean(tokenData) && trialRemainingMs <= 0,
+      ...betaStore.getStats(),
+    });
+  });
+
+  app.post('/api/beta/redeem', (req, res) => {
+    const { code, guestId } = req.body ?? {};
+    if (typeof code !== 'string' || !code.trim()) {
+      return res.status(400).json({ error: 'Beta access code is required.' });
+    }
+    const result = betaStore.redeemCode(code, typeof guestId === 'string' ? guestId : undefined);
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+    return res.json({
+      ok: true,
+      betaToken: result.betaToken,
+      trialStartedAt: result.trialStartedAt,
+      trialDurationMs: GUEST_TRIAL_MS,
+      codeHash: result.codeHash,
+    });
   });
 
   app.get('/api/ai/status', (_req, res) => {
@@ -1033,7 +1082,7 @@ async function startServer() {
     }
     if (UNSAFE_QUERY_RE.test(q)) {
       return res.status(400).json({
-        error: 'Only safe, educational search queries are supported in Epique Study.',
+        error: 'Only safe, educational search queries are supported in Epique Study Studio.',
       });
     }
     const images = await searchSafeEducationalImages(q, 6);
@@ -1047,7 +1096,7 @@ async function startServer() {
     }
     if (UNSAFE_QUERY_RE.test(q)) {
       return res.status(400).json({
-        error: 'Only safe, educational search queries are supported in Epique Study.',
+        error: 'Only safe, educational search queries are supported in Epique Study Studio.',
       });
     }
     const [images, resources] = await Promise.all([
@@ -1058,9 +1107,21 @@ async function startServer() {
   });
 
   app.post('/api/ai/tutor', async (req, res) => {
+    const betaToken = req.header('x-beta-token') || undefined;
+    const userUid = req.header('x-user-uid') || undefined;
+    const gate = betaStore.checkRateLimit({ betaToken, userUid });
+    if (!gate.allowed) {
+      return res.status(gate.status).json({
+        error: gate.error,
+        gateCode: gate.code,
+        retryAfterMs: gate.retryAfterMs,
+        trialRemainingMs: gate.trialRemainingMs,
+      });
+    }
+
     if (!hasGeminiKey) {
       return res.status(503).json({
-        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+        error: 'Gemini API key is not configured on the server.',
       });
     }
 
@@ -1089,7 +1150,7 @@ async function startServer() {
           detectedSubject: 'English',
           shouldDrawDiagram: false,
           replyMarkdown:
-            'Epique Study is dedicated strictly to safe, educational learning across school and university subjects. Let us focus on a syllabus topic in Mathematics, Science, Humanities, or Computing — what would you like to study next?',
+            'Epique Study Studio is dedicated strictly to safe, educational learning across school and university subjects. Let us focus on a syllabus topic in Mathematics, Science, Humanities, or Computing — what would you like to study next?',
           keywords: [],
           widgets: [],
         });
@@ -1163,8 +1224,8 @@ async function startServer() {
       const textPrompt = [
         `Session: ${typeof courseTitle === 'string' ? courseTitle : 'New Session'} (Subject hint: ${resolvedSubject}) · Syllabus: ${resolvedSyllabus}`,
         autoDrawDiagrams
-          ? 'Whiteboard: PROACTIVELY DRAW! Include a rich 10–26 step 800x520 SVG diagram ("shouldDrawDiagram": true) whenever visual intuition, graphs, vectors, anatomy, circuits, trees, timelines, or stepped worked boxes help explain this concept.'
-          : 'Whiteboard: ON DEMAND (draw if asked to illustrate/graph/diagram).',
+          ? 'Whiteboard: USE SELECTIVELY (~75% ONLY when a graph, curve, geometry figure, vector sketch, circuit, anatomy diagram, or CS trace truly clarifies the concept — skip with shouldDrawDiagram=false for conversational replies, grammar, or pure text questions).'
+          : 'Whiteboard: ON DEMAND (draw only if explicitly asked to illustrate/graph/diagram).',
         historySummary ? `Recent context:\n${historySummary}` : '',
         attachmentTextSnippets.length > 0 ? attachmentTextSnippets.join('\n\n') : '',
         `Student: ${prompt.trim()}`,
@@ -1251,8 +1312,7 @@ async function startServer() {
         const shouldProvideBoard =
           Boolean(parsed.shouldDrawDiagram) ||
           explicitlyRequestedVisual ||
-          replyMentionsBoard ||
-          Boolean(autoDrawDiagrams);
+          replyMentionsBoard;
 
         if (needsVisualFallback && shouldProvideBoard) {
           const presetFallback = pickFallbackPresetForPrompt(
@@ -1403,6 +1463,114 @@ async function startServer() {
                     ),
                 )
               );
+            }
+            if (obj.kind === 'dynamic_ui') {
+              if (typeof obj.title !== 'string' || !obj.title.trim()) {
+                obj.title = 'Interactive Study Lab';
+              } else {
+                obj.title = obj.title.trim().slice(0, 120);
+              }
+              if (!obj.initialState || typeof obj.initialState !== 'object' || Array.isArray(obj.initialState)) {
+                obj.initialState = {};
+              } else {
+                const cleanState: Record<string, string | number | boolean> = {};
+                for (const [k, v] of Object.entries(obj.initialState as Record<string, unknown>).slice(0, 16)) {
+                  if (typeof v === 'string' || typeof v === 'boolean') {
+                    cleanState[k.slice(0, 48)] = typeof v === 'string' ? v.slice(0, 160) : v;
+                  } else if (typeof v === 'number' && Number.isFinite(v)) {
+                    cleanState[k.slice(0, 48)] = v;
+                  }
+                }
+                obj.initialState = cleanState;
+              }
+              const validElementTypes = new Set([
+                'slider',
+                'toggle',
+                'stepper',
+                'button',
+                'input',
+                'select',
+                'meter',
+                'stat',
+                'callout',
+              ]);
+              if (!Array.isArray(obj.elements) || obj.elements.length === 0) return false;
+              const cleanElements = obj.elements
+                .slice(0, 14)
+                .filter(
+                  (el: unknown): el is Record<string, unknown> =>
+                    Boolean(
+                      el &&
+                        typeof el === 'object' &&
+                        typeof (el as { type?: unknown }).type === 'string' &&
+                        validElementTypes.has((el as { type: string }).type) &&
+                        typeof (el as { label?: unknown }).label === 'string' &&
+                        (el as { label: string }).label.trim().length > 0,
+                    ),
+                )
+                .map((el, eIdx) => {
+                  const cleaned: Record<string, unknown> = {
+                    id: typeof el.id === 'string' && el.id.trim() ? el.id.trim().slice(0, 48) : `el_${eIdx}`,
+                    type: el.type,
+                    label: String(el.label).trim().slice(0, 90),
+                  };
+                  if (typeof el.stateKey === 'string' && el.stateKey.trim()) {
+                    cleaned.stateKey = el.stateKey.trim().slice(0, 48);
+                  }
+                  if (typeof el.valueExpr === 'string' && el.valueExpr.trim()) {
+                    cleaned.valueExpr = el.valueExpr.trim().slice(0, 200);
+                  }
+                  if (typeof el.min === 'number' && Number.isFinite(el.min)) cleaned.min = el.min;
+                  if (typeof el.max === 'number' && Number.isFinite(el.max)) cleaned.max = el.max;
+                  if (typeof el.step === 'number' && Number.isFinite(el.step) && el.step > 0) cleaned.step = el.step;
+                  if (typeof el.unit === 'string' && el.unit.trim()) cleaned.unit = el.unit.trim().slice(0, 24);
+                  if (typeof el.placeholder === 'string') cleaned.placeholder = el.placeholder.slice(0, 80);
+                  if (typeof el.variant === 'string' && ['primary', 'secondary', 'subtle'].includes(el.variant)) {
+                    cleaned.variant = el.variant;
+                  }
+                  if (Array.isArray(el.options)) {
+                    cleaned.options = el.options
+                      .filter((o: unknown): o is string => typeof o === 'string' && o.trim().length > 0)
+                      .slice(0, 12);
+                  }
+                  return cleaned;
+                });
+              if (cleanElements.length === 0) return false;
+              obj.elements = cleanElements;
+
+              if (Array.isArray(obj.triggers)) {
+                const validOn = new Set(['click', 'change', 'threshold']);
+                obj.triggers = obj.triggers
+                  .slice(0, 6)
+                  .filter(
+                    (tr: unknown): tr is Record<string, unknown> =>
+                      Boolean(
+                        tr &&
+                          typeof tr === 'object' &&
+                          typeof (tr as { on?: unknown }).on === 'string' &&
+                          validOn.has((tr as { on: string }).on) &&
+                          typeof (tr as { targetIdOrKey?: unknown }).targetIdOrKey === 'string' &&
+                          typeof (tr as { instruction?: unknown }).instruction === 'string',
+                      ),
+                  )
+                  .map((tr, tIdx) => ({
+                    id: typeof tr.id === 'string' && tr.id.trim() ? tr.id.trim().slice(0, 48) : `tr_${tIdx}`,
+                    on: tr.on,
+                    targetIdOrKey: String(tr.targetIdOrKey).trim().slice(0, 48),
+                    conditionExpr:
+                      typeof tr.conditionExpr === 'string' && tr.conditionExpr.trim()
+                        ? tr.conditionExpr.trim().slice(0, 160)
+                        : undefined,
+                    instruction: String(tr.instruction).trim().slice(0, 240),
+                    sendDataKeys: Array.isArray(tr.sendDataKeys)
+                      ? tr.sendDataKeys.filter((k: unknown): k is string => typeof k === 'string').slice(0, 10)
+                      : undefined,
+                    autoSendToAi: typeof tr.autoSendToAi === 'boolean' ? tr.autoSendToAi : true,
+                  }));
+              } else {
+                delete obj.triggers;
+              }
+              return true;
             }
             return false;
           });
@@ -1607,7 +1775,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Epique Study server listening on http://localhost:${PORT}`);
+    console.log(`Epique Study Studio server listening on http://localhost:${PORT}`);
   });
 }
 

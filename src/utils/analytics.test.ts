@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  calculateMasteryTrajectory,
+  calculateXpTrajectory,
   cleanTextForSpeech,
   computeRetentionDecay,
   computeXpGain,
-  forecastCourseMastery,
+  forecastCourseReview,
   rankLeaderboard,
 } from './analytics';
 import type { Course, LeaderboardEntry } from '../types/study';
@@ -18,7 +18,6 @@ const sampleCourses: Course[] = [
     subject: 'Physics',
     summary: 'Projectile motion and vectors',
     coverImage: '/src/assets/images/course_physics_mechanics_1796658632072.jpg',
-    mastery: 78,
     messageCount: 6,
     offlineCached: true,
     createdAt: 1000,
@@ -31,8 +30,7 @@ const sampleCourses: Course[] = [
     subject: 'Geography',
     summary: 'Subduction zones',
     coverImage: '/src/assets/images/course_geography_earth_1796658631936.jpg',
-    mastery: 44,
-    messageCount: 2,
+    messageCount: 1,
     offlineCached: true,
     createdAt: 1000,
     updatedAt: Date.now() - 1000 * 60 * 60 * 24 * 1,
@@ -40,15 +38,15 @@ const sampleCourses: Course[] = [
 ];
 
 test('computeRetentionDecay stays bounded and decays with elapsed days', () => {
-  const fresh = computeRetentionDecay(0, 80);
-  const weekOld = computeRetentionDecay(7, 80);
+  const fresh = computeRetentionDecay(0, 8);
+  const weekOld = computeRetentionDecay(7, 8);
   assert.equal(fresh, 100);
   assert.ok(weekOld < fresh);
   assert.ok(weekOld >= 12);
 });
 
-test('forecastCourseMastery assigns High priority to low mastery courses', () => {
-  const forecasts = forecastCourseMastery(sampleCourses, Date.now());
+test('forecastCourseReview assigns High priority to low-session or stale courses', () => {
+  const forecasts = forecastCourseReview(sampleCourses, Date.now());
   assert.equal(forecasts.length, 2);
   const geo = forecasts.find((f) => f.courseId === 'c2');
   assert.ok(geo);
@@ -56,11 +54,12 @@ test('forecastCourseMastery assigns High priority to low mastery courses', () =>
   assert.equal(geo.recommendedMinutes, 25);
 });
 
-test('calculateMasteryTrajectory returns 7 days with upward projection', () => {
-  const points = calculateMasteryTrajectory(sampleCourses, 180);
+test('calculateXpTrajectory returns 7 days with upward XP curve above baseline', () => {
+  const points = calculateXpTrajectory(120, 4, 90);
   assert.equal(points.length, 7);
-  assert.ok(points[6].projectedScore > points[0].projectedScore);
-  assert.ok(points[6].baselineScore < points[0].baselineScore);
+  assert.equal(points[0].projectedXp, 120);
+  assert.ok(points[6].projectedXp > points[0].projectedXp);
+  assert.ok(points[6].projectedXp > points[6].baselineXp);
 });
 
 test('computeXpGain rewards depth and diagrams', () => {
@@ -68,11 +67,11 @@ test('computeXpGain rewards depth and diagrams', () => {
   assert.equal(computeXpGain(60, true), 45);
 });
 
-test('rankLeaderboard sorts by XP desc then masteryAvg desc', () => {
+test('rankLeaderboard sorts by XP desc then streakDays desc', () => {
   const entries: LeaderboardEntry[] = [
-    { uid: 'a', displayName: 'Ada', topSubject: 'Physics', xp: 500, streakDays: 3, masteryAvg: 70, coursesCompleted: 2, updatedAt: 1 },
-    { uid: 'b', displayName: 'Euler', topSubject: 'Calculus', xp: 500, streakDays: 5, masteryAvg: 88, coursesCompleted: 4, updatedAt: 1 },
-    { uid: 'c', displayName: 'Noether', topSubject: 'Physics', xp: 900, streakDays: 9, masteryAvg: 91, coursesCompleted: 5, updatedAt: 1 },
+    { uid: 'a', displayName: 'Ada', topSubject: 'Physics', xp: 500, streakDays: 3, coursesCompleted: 2, updatedAt: 1 },
+    { uid: 'b', displayName: 'Euler', topSubject: 'Calculus', xp: 500, streakDays: 5, coursesCompleted: 4, updatedAt: 1 },
+    { uid: 'c', displayName: 'Noether', topSubject: 'Physics', xp: 900, streakDays: 9, coursesCompleted: 5, updatedAt: 1 },
   ];
   const ranked = rankLeaderboard(entries);
   assert.deepEqual(ranked.map((e) => e.uid), ['c', 'b', 'a']);
@@ -81,13 +80,4 @@ test('rankLeaderboard sorts by XP desc then masteryAvg desc', () => {
 test('cleanTextForSpeech strips markdown and LaTeX symbols cleanly', () => {
   const cleaned = cleanTextForSpeech('## Kinematics\nUse $v = v_0 + at$ to find **velocity**.');
   assert.equal(cleaned, 'Kinematics Use expression to find velocity.');
-});
-
-test('calculateMasteryTrajectory starts at 0 baseline for zero-mastery new users', () => {
-  const zeroCourses = sampleCourses.map((c) => ({ ...c, mastery: 0, messageCount: 0 }));
-  const points = calculateMasteryTrajectory(zeroCourses, 0);
-  assert.equal(points.length, 7);
-  assert.equal(points[0].baselineScore, 0);
-  assert.equal(points[6].baselineScore, 0);
-  assert.ok(points[6].projectedScore >= 0);
 });

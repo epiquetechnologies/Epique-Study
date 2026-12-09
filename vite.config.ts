@@ -12,12 +12,12 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'fonts/Lora-Regular.ttf', 'fonts/Lora-Bold.ttf', 'fonts/Lora-Italic.ttf'],
         manifest: {
           id: '/',
-          name: 'Epique Study — Interactive AI Study Studio',
+          name: 'Epique Study Studio — Epique Technologies',
           short_name: 'Epique Study',
-          description: 'Interactive AI study studio with live-drawn diagrams, LaTeX tutor chat, collaborative whiteboard, and offline course caching.',
+          description: 'Interactive AI study studio by Epique Technologies with live-drawn diagrams, LaTeX tutor chat, collaborative whiteboard, and offline course caching.',
           theme_color: '#F4F4F6',
           background_color: '#F4F4F6',
           display: 'standalone',
@@ -49,7 +49,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           cleanupOutdatedCaches: true,
           navigateFallbackDenylist: [/^\/api\//],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2,ttf}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
             {

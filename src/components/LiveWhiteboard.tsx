@@ -8,10 +8,12 @@ import {
   Eraser,
   Grid,
   Highlighter,
+  MousePointer,
   Pause,
   Pen,
   Play,
   RotateCcw,
+  Send,
   SkipForward,
   Sparkles,
   Square,
@@ -42,13 +44,155 @@ interface LiveWhiteboardProps {
   onCloseBoard?: () => void;
 }
 
-type ToolMode = 'pen' | 'highlight' | 'arrow' | 'rect' | 'circle' | 'eraser' | 'text';
+type ToolMode = 'select' | 'pen' | 'highlight' | 'arrow' | 'rect' | 'circle' | 'eraser' | 'text';
+
+interface BoardRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface BoardSelection {
+  label: string;
+  bounds: BoardRect;
+  stepIndex?: number;
+}
 
 interface UserNote {
   id: string;
   x: number;
   y: number;
   text: string;
+}
+
+function getDiagramStepBounds(step: DiagramStep): BoardRect | null {
+  const pad = 16;
+  if (
+    (step.kind === 'line' || step.kind === 'arrow') &&
+    step.x1 !== undefined &&
+    step.y1 !== undefined &&
+    step.x2 !== undefined &&
+    step.y2 !== undefined
+  ) {
+    const x = Math.min(step.x1, step.x2) - pad;
+    const y = Math.min(step.y1, step.y2) - pad;
+    return {
+      x: Math.max(4, x),
+      y: Math.max(4, y),
+      w: Math.max(36, Math.abs(step.x2 - step.x1) + pad * 2),
+      h: Math.max(36, Math.abs(step.y2 - step.y1) + pad * 2),
+    };
+  }
+  if (
+    step.kind === 'circle' &&
+    step.cx !== undefined &&
+    step.cy !== undefined &&
+    step.r !== undefined
+  ) {
+    const r = Math.max(12, step.r) + 10;
+    return {
+      x: Math.max(4, step.cx - r),
+      y: Math.max(4, step.cy - r),
+      w: r * 2,
+      h: r * 2,
+    };
+  }
+  if (
+    step.kind === 'ellipse' &&
+    step.cx !== undefined &&
+    step.cy !== undefined &&
+    step.rx !== undefined &&
+    step.ry !== undefined
+  ) {
+    const rx = Math.max(14, step.rx) + 10;
+    const ry = Math.max(14, step.ry) + 10;
+    return {
+      x: Math.max(4, step.cx - rx),
+      y: Math.max(4, step.cy - ry),
+      w: rx * 2,
+      h: ry * 2,
+    };
+  }
+  if (
+    step.kind === 'rect' &&
+    step.x1 !== undefined &&
+    step.y1 !== undefined &&
+    step.w !== undefined &&
+    step.h !== undefined
+  ) {
+    return {
+      x: Math.max(4, step.x1 - 8),
+      y: Math.max(4, step.y1 - 8),
+      w: Math.max(32, step.w + 16),
+      h: Math.max(32, step.h + 16),
+    };
+  }
+  if (
+    step.kind === 'arc' &&
+    step.cx !== undefined &&
+    step.cy !== undefined &&
+    step.r !== undefined
+  ) {
+    const r = Math.max(16, step.r) + 10;
+    return {
+      x: Math.max(4, step.cx - r),
+      y: Math.max(4, step.cy - r),
+      w: r * 2,
+      h: r * 2,
+    };
+  }
+  if ((step.kind === 'curve' || step.kind === 'polygon') && step.points && step.points.length >= 2) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of step.points) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    return {
+      x: Math.max(4, minX - 12),
+      y: Math.max(4, minY - 12),
+      w: Math.max(36, maxX - minX + 24),
+      h: Math.max(36, maxY - minY + 24),
+    };
+  }
+  if (step.kind === 'text' && step.x1 !== undefined && step.y1 !== undefined) {
+    const estW = Math.max(64, (step.label?.length || 6) * 8 + 18);
+    return {
+      x: Math.max(4, step.x1 - 8),
+      y: Math.max(4, step.y1 - 20),
+      w: estW,
+      h: 34,
+    };
+  }
+  if (step.kind === 'path' && step.d) {
+    const nums = step.d.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      if (Number.isFinite(nums[i]) && Number.isFinite(nums[i + 1])) {
+        xs.push(nums[i]);
+        ys.push(nums[i + 1]);
+      }
+    }
+    if (xs.length > 0 && ys.length > 0) {
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      return {
+        x: Math.max(4, minX - 12),
+        y: Math.max(4, minY - 12),
+        w: Math.max(40, maxX - minX + 24),
+        h: Math.max(40, maxY - minY + 24),
+      };
+    }
+  }
+  return null;
 }
 
 function describeArcPath(
@@ -315,12 +459,17 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   const [pendingNotePos, setPendingNotePos] = useState<{ x: number; y: number } | null>(null);
   const [historyStack, setHistoryStack] = useState<ImageData[]>([]);
   const [hasUserInk, setHasUserInk] = useState(false);
+  const [boardSelection, setBoardSelection] = useState<BoardSelection | null>(null);
+  const [dragSelectRect, setDragSelectRect] = useState<BoardRect | null>(null);
+  const [selectionQuestion, setSelectionQuestion] = useState<string>('');
+  const [askingSelection, setAskingSelection] = useState<boolean>(false);
 
   const boardId = React.useId().replace(/:/g, '');
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const drawingRef = useRef(false);
   const shapeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const selectStartRef = useRef<{ x: number; y: number } | null>(null);
   const snapshotBeforeShapeRef = useRef<ImageData | null>(null);
 
   const safePropDiagram = React.useMemo(
@@ -335,6 +484,9 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
 
   useEffect(() => {
     setLocalStencil(null);
+    setBoardSelection(null);
+    setDragSelectRect(null);
+    setSelectionQuestion('');
   }, [courseId, safePropDiagram]);
 
   useEffect(() => {
@@ -445,6 +597,12 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = getCanvasPoint(e);
+    if (tool === 'select') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      selectStartRef.current = pt;
+      setDragSelectRect({ x: pt.x, y: pt.y, w: 0, h: 0 });
+      return;
+    }
     if (tool === 'text') {
       setPendingNotePos(pt);
       return;
@@ -533,6 +691,17 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (tool === 'select' && selectStartRef.current) {
+      const pt = getCanvasPoint(e);
+      const start = selectStartRef.current;
+      const x = Math.min(start.x, pt.x);
+      const y = Math.min(start.y, pt.y);
+      const w = Math.abs(pt.x - start.x);
+      const h = Math.abs(pt.y - start.y);
+      setDragSelectRect({ x, y, w, h });
+      return;
+    }
+
     if (!drawingRef.current) return;
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
@@ -553,7 +722,83 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
     ctx.stroke();
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (tool === 'select' && selectStartRef.current) {
+      const endPt = getCanvasPoint(e);
+      const startPt = selectStartRef.current;
+      selectStartRef.current = null;
+      setDragSelectRect(null);
+
+      const dx = Math.abs(endPt.x - startPt.x);
+      const dy = Math.abs(endPt.y - startPt.y);
+
+      if (dx >= 14 || dy >= 14) {
+        const bounds: BoardRect = {
+          x: Math.max(4, Math.min(startPt.x, endPt.x)),
+          y: Math.max(4, Math.min(startPt.y, endPt.y)),
+          w: Math.max(24, dx),
+          h: Math.max(24, dy),
+        };
+        const overlappingSteps = (activeDiagram?.steps ?? [])
+          .slice(0, Math.max(visibleSteps, 0))
+          .map((s) => ({ step: s, rect: getDiagramStepBounds(s) }))
+          .filter(
+            (item): item is { step: DiagramStep; rect: BoardRect } =>
+              Boolean(item.rect) &&
+              item.rect!.x < bounds.x + bounds.w &&
+              item.rect!.x + item.rect!.w > bounds.x &&
+              item.rect!.y < bounds.y + bounds.h &&
+              item.rect!.y + item.rect!.h > bounds.y,
+          )
+          .map((item) => item.step.label)
+          .filter((l): l is string => Boolean(l && l.trim()));
+
+        const areaSummary =
+          overlappingSteps.length > 0
+            ? `Region: ${overlappingSteps.slice(0, 3).join(', ')}`
+            : `Selected board area (${Math.round(bounds.w)}×${Math.round(bounds.h)})`;
+        setBoardSelection({ label: areaSummary, bounds });
+      } else {
+        // Point tap hit-test against visible diagram steps (topmost/smallest first)
+        const shownSteps = activeDiagram?.steps.slice(0, Math.max(visibleSteps, 0)) ?? [];
+        const candidates: Array<{ idx: number; step: DiagramStep; rect: BoardRect; area: number }> = [];
+        for (let i = 0; i < shownSteps.length; i++) {
+          const rect = getDiagramStepBounds(shownSteps[i]);
+          if (!rect) continue;
+          const padHit = 12;
+          if (
+            endPt.x >= rect.x - padHit &&
+            endPt.x <= rect.x + rect.w + padHit &&
+            endPt.y >= rect.y - padHit &&
+            endPt.y <= rect.y + rect.h + padHit
+          ) {
+            candidates.push({ idx: i, step: shownSteps[i], rect, area: rect.w * rect.h });
+          }
+        }
+        candidates.sort((a, b) => a.area - b.area);
+        if (candidates.length > 0) {
+          const best = candidates[0];
+          const label = best.step.label?.trim()
+            ? `${best.step.label.trim()} (Step ${best.idx + 1})`
+            : `Diagram ${best.step.kind} (Step ${best.idx + 1})`;
+          setBoardSelection({ label, bounds: best.rect, stepIndex: best.idx });
+        } else {
+          const half = 48;
+          const bounds: BoardRect = {
+            x: Math.max(4, Math.min(DIAGRAM_VIEWBOX_WIDTH - half * 2 - 4, endPt.x - half)),
+            y: Math.max(4, Math.min(DIAGRAM_VIEWBOX_HEIGHT - half * 2 - 4, endPt.y - half)),
+            w: half * 2,
+            h: half * 2,
+          };
+          setBoardSelection({
+            label: `Point near (${Math.round(endPt.x)}, ${Math.round(endPt.y)})`,
+            bounds,
+          });
+        }
+      }
+      return;
+    }
+
     if (!drawingRef.current) return;
     drawingRef.current = false;
     shapeStartRef.current = null;
@@ -606,7 +851,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
     }
   };
 
-  const exportCombinedPng = async (): Promise<string> => {
+  const exportCombinedPng = async (highlightRect?: BoardRect): Promise<string> => {
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = DIAGRAM_VIEWBOX_WIDTH;
     exportCanvas.height = DIAGRAM_VIEWBOX_HEIGHT;
@@ -646,6 +891,17 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
       ctx.fillText(n.text, n.x, n.y);
     }
 
+    if (highlightRect) {
+      ctx.save();
+      ctx.strokeStyle = '#2563EB';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.12)';
+      ctx.fillRect(highlightRect.x, highlightRect.y, highlightRect.w, highlightRect.h);
+      ctx.strokeRect(highlightRect.x, highlightRect.y, highlightRect.w, highlightRect.h);
+      ctx.restore();
+    }
+
     return exportCanvas.toDataURL('image/png');
   };
 
@@ -659,12 +915,37 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   };
 
   const handleAskAi = async () => {
-    const dataUrl = await exportCombinedPng();
+    const dataUrl = await exportCombinedPng(boardSelection?.bounds);
     if (!dataUrl) return;
+    if (boardSelection) {
+      onAskAiAboutBoard(
+        dataUrl,
+        `[Board Selection: ${boardSelection.label}] Please explain this highlighted part of the whiteboard clearly.`,
+      );
+      return;
+    }
     onAskAiAboutBoard(
       dataUrl,
       'Inspect my whiteboard sketch and annotations. Point out what is accurate, correct any misconceptions, and suggest the next visual step.',
     );
+  };
+
+  const handleAskAboutSelectedRegion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!boardSelection || askingSelection) return;
+    const q = selectionQuestion.trim() || `Explain "${boardSelection.label}" on the board step-by-step.`;
+    setAskingSelection(true);
+    try {
+      const dataUrl = await exportCombinedPng(boardSelection.bounds);
+      onAskAiAboutBoard(
+        dataUrl,
+        `[Board Selection: ${boardSelection.label}] ${q}`,
+      );
+      setSelectionQuestion('');
+      setBoardSelection(null);
+    } finally {
+      setAskingSelection(false);
+    }
   };
 
   const defaultStroke = theme === 'dark' ? '#F5F5F5' : '#171717';
@@ -1091,8 +1372,36 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
-            className="absolute inset-0 w-full h-full touch-none cursor-crosshair"
+            className={`absolute inset-0 w-full h-full touch-none ${
+              tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'
+            }`}
           />
+
+          {(dragSelectRect || boardSelection) && (
+            <svg
+              viewBox={`0 0 ${DIAGRAM_VIEWBOX_WIDTH} ${DIAGRAM_VIEWBOX_HEIGHT}`}
+              preserveAspectRatio="xMidYMid meet"
+              className="absolute inset-0 w-full h-full pointer-events-none"
+            >
+              {(() => {
+                const box = dragSelectRect ?? boardSelection?.bounds;
+                if (!box || (box.w < 2 && box.h < 2)) return null;
+                return (
+                  <rect
+                    x={box.x}
+                    y={box.y}
+                    width={box.w}
+                    height={box.h}
+                    rx={8}
+                    fill="rgba(37, 99, 235, 0.12)"
+                    stroke="#2563EB"
+                    strokeWidth={2.5}
+                    strokeDasharray="6 4"
+                  />
+                );
+              })()}
+            </svg>
+          )}
 
           {notes.map((n) => (
             <div
@@ -1107,6 +1416,49 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
             </div>
           ))}
         </div>
+
+        {boardSelection && !pendingNotePos && (
+          <form
+            data-testid="board-selection-ask-bar"
+            onSubmit={handleAskAboutSelectedRegion}
+            className="absolute bottom-3 left-3 right-3 flex flex-col gap-1.5 rounded-[20px] bg-white/95 dark:bg-[#1E1E24]/95 px-3.5 py-2.5 shadow-xl backdrop-blur-md z-20"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-blue-700 dark:text-blue-300 truncate">
+                Selected: {boardSelection.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setBoardSelection(null);
+                  setSelectionQuestion('');
+                }}
+                aria-label="Clear board selection"
+                className="w-5 h-5 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center justify-center text-neutral-500"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                autoFocus
+                value={selectionQuestion}
+                onChange={(e) => setSelectionQuestion(e.target.value)}
+                placeholder={`Ask tutor about ${boardSelection.label}...`}
+                className="flex-1 min-w-0 rounded-full bg-[#F4F4F6] dark:bg-[#141418] px-3 py-1.5 text-xs text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="submit"
+                disabled={askingSelection}
+                className="inline-flex items-center gap-1 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-40 shrink-0"
+              >
+                <Send className="w-3 h-3" />
+                Ask
+              </button>
+            </div>
+          </form>
+        )}
 
         {pendingNotePos && (
           <form
@@ -1209,6 +1561,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
         <div className="flex flex-wrap items-center gap-1">
           {(
             [
+              { id: 'select', icon: MousePointer, label: 'Select part of board & ask AI' },
               { id: 'pen', icon: Pen, label: 'Freehand pen' },
               { id: 'highlight', icon: Highlighter, label: 'Highlighter marker' },
               { id: 'arrow', icon: ArrowUpRight, label: 'Vector arrow' },
@@ -1221,8 +1574,15 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
             <button
               key={id}
               type="button"
-              onClick={() => setTool(id)}
+              onClick={() => {
+                setTool(id);
+                if (id !== 'select') {
+                  setBoardSelection(null);
+                  setDragSelectRect(null);
+                }
+              }}
               aria-label={label}
+              title={label}
               className={`inline-flex items-center justify-center w-8 h-8 rounded-full transition-colors ${
                 tool === id
                   ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'

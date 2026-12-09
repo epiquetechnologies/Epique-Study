@@ -4,9 +4,10 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
-import { BookOpen, Check, Copy, Highlighter, PenTool, Volume2, VolumeX, X } from 'lucide-react';
+import { BookOpen, Check, Copy, Highlighter, PenTool, RotateCcw, Volume2, VolumeX, X } from 'lucide-react';
 import type { HighlightColor, HighlightNote, KeywordDefinition } from '../types/study';
 import { buildMergedGlossary } from '../data/glossaryTerms';
+import { renderHighlightedCode } from '../utils/codeSyntax';
 import {
   normalizeLatexDelimiters,
   tokenizeMarkdownPreservingMath,
@@ -20,19 +21,20 @@ interface MarkdownMathProps {
   editorialSerif?: boolean;
   isSpeaking?: boolean;
   onSpeak?: () => void;
-  onHighlight?: (excerpt: string, color: HighlightColor) => void;
+  onHighlight?: (excerpt: string, color: HighlightColor) => HighlightNote | void;
+  onDeleteHighlight?: (id: string) => void;
   onSendToBoard?: (text: string) => void;
 }
 
 const HIGHLIGHT_PILL_CLASSES: Record<HighlightColor, string> = {
   amber:
-    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-amber-200/75 text-amber-950 dark:bg-amber-400/25 dark:text-amber-100',
+    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-amber-200/80 text-amber-950 dark:bg-amber-400/25 dark:text-amber-100 cursor-pointer hover:ring-1 hover:ring-amber-500/50 transition-shadow',
   cobalt:
-    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-sky-200/75 text-sky-950 dark:bg-sky-400/25 dark:text-sky-100',
+    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-sky-200/80 text-sky-950 dark:bg-sky-400/25 dark:text-sky-100 cursor-pointer hover:ring-1 hover:ring-sky-500/50 transition-shadow',
   emerald:
-    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-emerald-200/75 text-emerald-950 dark:bg-emerald-400/25 dark:text-emerald-100',
+    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-emerald-200/80 text-emerald-950 dark:bg-emerald-400/25 dark:text-emerald-100 cursor-pointer hover:ring-1 hover:ring-emerald-500/50 transition-shadow',
   ink:
-    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-neutral-300/75 text-neutral-950 dark:bg-neutral-600/45 dark:text-white',
+    'inline rounded-full px-2 py-0.5 mx-0.5 box-decoration-clone bg-neutral-300/80 text-neutral-950 dark:bg-neutral-600/45 dark:text-white cursor-pointer hover:ring-1 hover:ring-neutral-500/50 transition-shadow',
 };
 
 function escapeRegex(s: string): string {
@@ -42,13 +44,11 @@ function escapeRegex(s: string): string {
 function findMatchRanges(
   textLower: string,
   highlights: HighlightNote[],
-): Array<{ start: number; end: number; color: HighlightColor }> {
-  const ranges: Array<{ start: number; end: number; color: HighlightColor }> = [];
+): Array<{ start: number; end: number; color: HighlightColor; highlightId: string }> {
+  const ranges: Array<{ start: number; end: number; color: HighlightColor; highlightId: string }> = [];
   for (const hl of highlights) {
     const rawSnippet = hl.excerpt.replace(/\s+/g, ' ').trim();
     if (rawSnippet.length < 4) continue;
-    // Try full snippet, then first 80 chars, then clean non-math prose segments >= 8 chars,
-    // plus 4-word sliding phrase candidates so selections crossing KaTeX still highlight reliably.
     const proseSegments = rawSnippet
       .split(/\$[^$]*\$/)
       .map((s) => s.trim())
@@ -70,7 +70,7 @@ function findMatchRanges(
       if (cand.length < 4) continue;
       const idx = textLower.indexOf(cand.toLowerCase());
       if (idx !== -1) {
-        ranges.push({ start: idx, end: idx + cand.length, color: hl.color });
+        ranges.push({ start: idx, end: idx + cand.length, color: hl.color, highlightId: hl.id });
         break;
       }
     }
@@ -155,6 +155,7 @@ function annotateNode(
   regex: RegExp | null,
   highlights: HighlightNote[],
   onSelectTerm: (term: string, def: string) => void,
+  onClickHighlight?: (highlightId: string, text: string) => void,
 ): React.ReactNode {
   const chunks: string[] = [];
   collectPlainText(node, chunks);
@@ -201,9 +202,18 @@ function annotateNode(
           );
         }
         if (e > s) {
+          const matchedSlice = str.slice(s, e);
           out.push(
-            <mark key={`${pathKey}-hl-${idx}`} className={HIGHLIGHT_PILL_CLASSES[r.color]}>
-              {str.slice(s, e)}
+            <mark
+              key={`${pathKey}-hl-${idx}`}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onClickHighlight?.(r.highlightId, matchedSlice);
+              }}
+              title="Tap to undo or remove highlight"
+              className={HIGHLIGHT_PILL_CLASSES[r.color]}
+            >
+              {matchedSlice}
             </mark>,
           );
         }
@@ -258,6 +268,41 @@ function annotateNode(
   return walk(node, 'root');
 }
 
+const FencedCodeBlock: React.FC<{ language: string; code: string }> = ({ language, code }) => {
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="my-3 rounded-2xl bg-[#111216] text-neutral-100 overflow-hidden shadow-xs">
+      <div className="flex items-center justify-between px-3.5 py-2 bg-[#1A1B21] border-b border-white/10 text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+        <span>{language || 'code'}</span>
+        <button
+          type="button"
+          onClick={handleCopyCode}
+          className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold text-neutral-200 transition-colors"
+        >
+          {copiedCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+          {copiedCode ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="p-3.5 overflow-x-auto no-scrollbar font-code-mono text-[12.5px] leading-[1.6] m-0 bg-transparent">
+        <code className="bg-transparent p-0 font-code-mono">
+          {renderHighlightedCode(code, language)}
+        </code>
+      </pre>
+    </div>
+  );
+};
+
 export const MarkdownMath: React.FC<MarkdownMathProps> = ({
   content,
   keywords,
@@ -267,6 +312,7 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
   isSpeaking = false,
   onSpeak,
   onHighlight,
+  onDeleteHighlight,
   onSendToBoard,
 }) => {
   const normalizedContent = useMemo(() => normalizeLatexDelimiters(content), [content]);
@@ -280,15 +326,20 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
   );
   const [copied, setCopied] = useState(false);
   const [selectionText, setSelectionText] = useState('');
-  const [highlightSaved, setHighlightSaved] = useState(false);
+  const [highlightSavedId, setHighlightSavedId] = useState<string | null>(null);
+  const [pendingUndoHighlight, setPendingUndoHighlight] = useState<{
+    id: string;
+    excerpt: string;
+  } | null>(null);
   const [localHighlights, setLocalHighlights] = useState<HighlightNote[]>([]);
   const [activeDef, setActiveDef] = useState<{ term: string; definition: string } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const mergedHighlights = useMemo(
-    () => [...localHighlights, ...courseHighlights],
-    [localHighlights, courseHighlights],
-  );
+  const mergedHighlights = useMemo(() => {
+    const courseSet = new Set(courseHighlights.map((h) => `${h.excerpt}|${h.color}`));
+    const dedupedLocal = localHighlights.filter((lh) => !courseSet.has(`${lh.excerpt}|${lh.color}`));
+    return [...courseHighlights, ...dedupedLocal];
+  }, [localHighlights, courseHighlights]);
 
   const glossary = useMemo(() => buildMergedGlossary(keywords), [keywords]);
   const keywordRegex = useMemo(() => {
@@ -371,26 +422,40 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
     }
   };
 
+  const handleUndoHighlight = (id: string) => {
+    setLocalHighlights((prev) => prev.filter((h) => h.id !== id));
+    onDeleteHighlight?.(id);
+    if (highlightSavedId === id) {
+      setHighlightSavedId(null);
+    }
+    setPendingUndoHighlight(null);
+  };
+
   const triggerHighlight = (excerpt: string, color: HighlightColor = 'amber') => {
     const clean = excerpt.trim();
     if (!onHighlight || !clean) return;
-    onHighlight(clean, color);
-    setLocalHighlights((prev) => [
-      {
-        id: `local_${Date.now()}`,
-        ownerId: 'local',
-        courseId: 'local',
-        courseTitle: '',
-        excerpt: clean,
-        color,
-        createdAt: Date.now(),
-      },
-      ...prev.slice(0, 8),
-    ]);
-    setHighlightSaved(true);
+    const createdNote = onHighlight(clean, color);
+    const createdId = createdNote?.id || `local_${Date.now()}`;
+    if (!createdNote) {
+      setLocalHighlights((prev) => [
+        {
+          id: createdId,
+          ownerId: 'local',
+          courseId: 'local',
+          courseTitle: '',
+          excerpt: clean,
+          color,
+          createdAt: Date.now(),
+        },
+        ...prev.slice(0, 8),
+      ]);
+    }
+    setHighlightSavedId(createdId);
     setSelectionText('');
     window.getSelection()?.removeAllRanges();
-    window.setTimeout(() => setHighlightSaved(false), 2000);
+    window.setTimeout(() => {
+      setHighlightSavedId((curr) => (curr === createdId ? null : curr));
+    }, 4500);
   };
 
   const pickBestTakeaway = (): string => {
@@ -414,7 +479,6 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
         .replace(/[*_`]/g, '')
         .trim();
 
-      // Prefer a contiguous plain-prose segment (between inline $math$) >= 16 chars
       const proseChunks = cleanedLine
         .split(/\$\$?[^$]+\$\$?/)
         .map((c) => c.replace(/\s+/g, ' ').trim())
@@ -443,6 +507,10 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
       keywordRegex,
       mergedHighlights,
       (term, definition) => setActiveDef({ term, definition }),
+      (highlightId, text) => {
+        if (!onDeleteHighlight && !localHighlights.some((h) => h.id === highlightId)) return;
+        setPendingUndoHighlight({ id: highlightId, excerpt: text });
+      },
     );
 
   const markdownComponents = useMemo(
@@ -469,6 +537,16 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
       td: ({ children }: { children?: React.ReactNode }) => (
         <td>{renderAnnotated(children)}</td>
       ),
+      pre: ({ children }: { children?: React.ReactNode }) => {
+        if (React.isValidElement<{ className?: string; children?: React.ReactNode }>(children)) {
+          const cls = children.props.className || '';
+          const langMatch = cls.match(/language-([a-z0-9_-]+)/i);
+          const lang = langMatch?.[1] || 'code';
+          const rawCode = String(children.props.children ?? '').replace(/\n$/, '');
+          return <FencedCodeBlock language={lang} code={rawCode} />;
+        }
+        return <pre>{children}</pre>;
+      },
       a: ({ href, children }: { href?: string; children?: React.ReactNode }) => {
         if (href && /^(https?:\/\/|mailto:|\/|#)/i.test(href)) {
           return (
@@ -482,7 +560,6 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
             </a>
           );
         }
-        // Preserve literal brackets when Markdown mistakes [word](note) for a link
         return <span>[{renderAnnotated(children)}]{href ? `(${href})` : ''}</span>;
       },
     }),
@@ -542,10 +619,37 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
         </div>
       )}
 
+      {pendingUndoHighlight && (
+        <div
+          data-testid="undo-highlight-banner"
+          className="mb-2 inline-flex items-center gap-2 rounded-full bg-white dark:bg-[#1E1E24] px-3 py-1 shadow-md ring-1 ring-black/5 dark:ring-white/10 text-xs"
+        >
+          <span className="text-neutral-600 dark:text-neutral-300 max-w-[180px] truncate">
+            &ldquo;{pendingUndoHighlight.excerpt}&rdquo;
+          </span>
+          <button
+            type="button"
+            onClick={() => handleUndoHighlight(pendingUndoHighlight.id)}
+            className="inline-flex items-center gap-1 rounded-full bg-red-600 text-white px-2.5 py-0.5 text-[11px] font-semibold hover:opacity-90"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Remove Highlight
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingUndoHighlight(null)}
+            aria-label="Keep highlight"
+            className="w-5 h-5 rounded-full hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center justify-center text-neutral-500"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
       <div
         className={`max-w-none text-[14.5px] sm:text-[15px] leading-[1.78] ${
           editorialSerif ? 'font-serif-prose' : ''
-        } [&_h2]:text-[16px] [&_h2]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-[15px] [&_h3]:font-bold [&_h3]:mt-3.5 [&_h3]:mb-1.5 [&_h4]:text-[14px] [&_h4]:font-bold [&_h4]:mt-3 [&_h4]:mb-1 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1.5 [&_blockquote]:my-3 [&_blockquote]:pl-3.5 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:dark:border-neutral-700 [&_blockquote]:text-neutral-600 [&_blockquote]:dark:text-neutral-300 [&_code]:font-code-mono [&_code]:text-[13px] [&_code]:bg-white/80 [&_code]:dark:bg-neutral-900 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded-md [&_pre]:overflow-x-auto [&_pre]:no-scrollbar [&_pre]:rounded-2xl [&_pre]:p-3 [&_pre]:my-3 [&_pre]:bg-[#141416] [&_pre]:text-neutral-100 [&_table]:w-full [&_table]:my-3 [&_table]:text-xs [&_th]:text-left [&_th]:py-2 [&_th]:px-2 [&_td]:py-2 [&_td]:px-2`}
+        } [&_h2]:text-[16px] [&_h2]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-[15px] [&_h3]:font-bold [&_h3]:mt-3.5 [&_h3]:mb-1.5 [&_h4]:text-[14px] [&_h4]:font-bold [&_h4]:mt-3 [&_h4]:mb-1 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1.5 [&_blockquote]:my-3 [&_blockquote]:pl-3.5 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:dark:border-neutral-700 [&_blockquote]:text-neutral-600 [&_blockquote]:dark:text-neutral-300 [&_:not(pre)>code]:font-code-mono [&_:not(pre)>code]:text-[13px] [&_:not(pre)>code]:bg-white/80 [&_:not(pre)>code]:dark:bg-neutral-900 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:rounded-md [&_table]:w-full [&_table]:my-3 [&_table]:text-xs [&_th]:text-left [&_th]:py-2 [&_th]:px-2 [&_td]:py-2 [&_td]:px-2`}
       >
         <ReactMarkdown
           remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
@@ -648,13 +752,24 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
             }}
             aria-label="Highlight key takeaway"
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all ${
-              highlightSaved
+              highlightSavedId
                 ? 'bg-amber-200 text-amber-950 dark:bg-amber-400/30 dark:text-amber-100 shadow-xs'
                 : 'text-neutral-700 dark:text-neutral-200 bg-white dark:bg-[#24242B] shadow-[0_1px_4px_rgba(0,0,0,0.04)] hover:opacity-85'
             }`}
           >
             <Highlighter className="w-3.5 h-3.5" />
-            {highlightSaved ? 'Highlighted!' : 'Highlight'}
+            {highlightSavedId ? 'Highlighted!' : 'Highlight'}
+          </button>
+        )}
+        {highlightSavedId && (
+          <button
+            type="button"
+            onClick={() => handleUndoHighlight(highlightSavedId)}
+            aria-label="Undo last highlight"
+            className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:opacity-85 transition-opacity"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Undo
           </button>
         )}
         {onSendToBoard && (

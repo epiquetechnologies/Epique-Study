@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged } from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Bell,
   Home,
   LogIn,
   Moon,
@@ -10,6 +11,7 @@ import {
   Sun,
   Trophy,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import {
   auth,
@@ -17,6 +19,8 @@ import {
   createMessageInFirestore,
   deleteCourseInFirestore,
   deleteHighlightInFirestore,
+  fetchCourseMessagesFromFirestore,
+  fetchUserHighlightsFromFirestore,
   signInWithGoogle,
   signOutFirebase,
   subscribeLeaderboard,
@@ -73,6 +77,7 @@ import {
   saveWhiteboardSnapshotOffline,
 } from './utils/offlineDb';
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
+import { BetaAccessGate } from './components/BetaAccessGate';
 import { BrandLogo } from './components/BrandLogo';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
@@ -93,6 +98,36 @@ export class TutorBusyError extends Error {
 
 const NEW_SESSION_ID = '__new_session__';
 const SWIPE_ORDER: NavSection[] = ['home', 'studio', 'ranks', 'profile'];
+const GUEST_TRIAL_MS = 5 * 60 * 1000;
+const LS_BETA_TOKEN = 'epique_beta_token';
+const LS_BETA_CODE_HASH = 'epique_beta_code_hash';
+const LS_BETA_TRIAL_AT = 'epique_beta_trial_started_at';
+
+function readStorageSafe(key: string): string {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) || '' : '';
+  } catch {
+    return '';
+  }
+}
+
+function writeStorageSafe(key: string, val: string) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (val) localStorage.setItem(key, val);
+      else localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function formatCompactCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 function createDefaultGuestProfile(): UserProfile {
   const now = Date.now();
@@ -103,7 +138,6 @@ function createDefaultGuestProfile(): UserProfile {
     xp: 0,
     streakDays: 0,
     studyMinutes: 0,
-    masteryAvg: 0,
     isGuest: true,
     createdAt: now,
     updatedAt: now,
@@ -159,9 +193,43 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [heroSending, setHeroSending] = useState(false);
   const [heroError, setHeroError] = useState<string | null>(null);
+  const [reminderBanner, setReminderBanner] = useState<string | null>(null);
+  const [betaToken, setBetaToken] = useState<string>(() => readStorageSafe(LS_BETA_TOKEN));
+  const [betaCodeHash, setBetaCodeHash] = useState<string>(() => readStorageSafe(LS_BETA_CODE_HASH));
+  const [trialStartedAt, setTrialStartedAt] = useState<number>(() => {
+    const raw = Number(readStorageSafe(LS_BETA_TRIAL_AT));
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  });
+  const [serverTrialExpired, setServerTrialExpired] = useState(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const touchStartRef = useRef<{ x: number; y: number; insideBoard: boolean } | null>(null);
   const solvedWidgetIdsRef = useRef<Set<string>>(new Set());
+  const profileRef = useRef<UserProfile>(profile);
+  const coursesRef = useRef<Course[]>(courses);
+  const settingsRef = useRef<AppSettings>(settings);
+  const betaTokenRef = useRef<string>(betaToken);
+  const betaCodeHashRef = useRef<string>(betaCodeHash);
+
+  useEffect(() => {
+    betaTokenRef.current = betaToken;
+  }, [betaToken]);
+
+  useEffect(() => {
+    betaCodeHashRef.current = betaCodeHash;
+  }, [betaCodeHash]);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  useEffect(() => {
+    coursesRef.current = courses;
+  }, [courses]);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -214,12 +282,82 @@ export default function App() {
     };
   }, []);
 
+  // Reconcile stored Beta token against server on mount (preserves offline usability)
+  useEffect(() => {
+    if (!betaToken) return;
+    fetch('/api/beta/status', {
+      headers: {
+        'x-beta-token': betaToken,
+        ...(!profile.isGuest ? { 'x-user-uid': profile.uid } : {}),
+      },
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          data: {
+            unlocked?: boolean;
+            trialStartedAt?: number | null;
+            trialExpired?: boolean;
+          } | null,
+        ) => {
+          if (!data) return;
+          if (!data.unlocked && profile.isGuest && !data.trialExpired) {
+            setBetaToken('');
+            setBetaCodeHash('');
+            setTrialStartedAt(0);
+            writeStorageSafe(LS_BETA_TOKEN, '');
+            writeStorageSafe(LS_BETA_CODE_HASH, '');
+            writeStorageSafe(LS_BETA_TRIAL_AT, '');
+            return;
+          }
+          if (typeof data.trialStartedAt === 'number' && data.trialStartedAt > 0) {
+            setTrialStartedAt(data.trialStartedAt);
+            writeStorageSafe(LS_BETA_TRIAL_AT, String(data.trialStartedAt));
+          }
+          if (data.trialExpired) {
+            setServerTrialExpired(true);
+          }
+        },
+      )
+      .catch(() => {});
+  }, [betaToken, profile.isGuest, profile.uid]);
+
+  // Live 5-minute Guest Beta trial countdown tick
+  useEffect(() => {
+    if (!profile.isGuest || !betaToken || !trialStartedAt) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => {
+      setNowTick(Date.now());
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [profile.isGuest, betaToken, trialStartedAt]);
+
   useEffect(() => {
     let active = true;
     async function loadCourseData() {
       const msgs = await getMessagesForCourseOffline(activeCourseId);
       if (active && msgs.length > 0) {
         setMessagesByCourse((prev) => ({ ...prev, [activeCourseId]: msgs }));
+      } else if (
+        active &&
+        !profileRef.current.isGuest &&
+        activeCourseId !== NEW_SESSION_ID &&
+        !activeCourseId.startsWith('seed_')
+      ) {
+        try {
+          const remoteMsgs = await fetchCourseMessagesFromFirestore(
+            profileRef.current.uid,
+            activeCourseId,
+          );
+          if (active && remoteMsgs.length > 0) {
+            setMessagesByCourse((prev) => ({ ...prev, [activeCourseId]: remoteMsgs }));
+            for (const m of remoteMsgs) {
+              saveMessageOffline(m);
+            }
+          }
+        } catch {
+          // Offline or unavailable
+        }
       }
       const boardPng = await getWhiteboardSnapshotOffline(activeCourseId);
       if (active && boardPng) {
@@ -240,36 +378,73 @@ export default function App() {
         return;
       }
 
-      const nextProfile: UserProfile = {
+      const currentProfile = profileRef.current;
+      const currentSettings = settingsRef.current;
+      const currentCourses = coursesRef.current;
+      const isDifferentUser = currentProfile.uid !== fbUser.uid;
+      const guestCarryover = currentProfile.isGuest || !isDifferentUser;
+
+      const hasLocalActivation = Boolean(betaTokenRef.current || betaCodeHashRef.current);
+      const candidateProfile: UserProfile = {
         uid: fbUser.uid,
         displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Scholar',
         avatarUrl: fbUser.photoURL || undefined,
-        themePreference: settings.theme,
-        xp: profile.xp,
-        streakDays: Math.max(1, profile.streakDays),
-        studyMinutes: profile.studyMinutes,
-        masteryAvg: profile.masteryAvg,
+        themePreference: currentSettings.theme,
+        xp: guestCarryover ? currentProfile.xp : 0,
+        streakDays: guestCarryover ? Math.max(1, currentProfile.streakDays) : 1,
+        studyMinutes: guestCarryover ? currentProfile.studyMinutes : 0,
+        betaUnlocked: Boolean(currentProfile.betaUnlocked || hasLocalActivation),
+        betaCodeHash: betaCodeHashRef.current || currentProfile.betaCodeHash,
         isGuest: false,
-        createdAt: profile.createdAt,
+        createdAt: currentProfile.createdAt || Date.now(),
         updatedAt: Date.now(),
       };
-      setProfile(nextProfile);
-      saveLocalProfileSnapshot(nextProfile);
 
       try {
-        await upsertUserProfileInFirestore(nextProfile);
+        const syncedProfile = await upsertUserProfileInFirestore(candidateProfile, {
+          preserveHighestMetrics: true,
+        });
+        profileRef.current = syncedProfile;
+        setProfile(syncedProfile);
+        saveLocalProfileSnapshot(syncedProfile);
+        if (syncedProfile.betaUnlocked) {
+          setServerTrialExpired(false);
+          if (syncedProfile.betaCodeHash && !betaCodeHashRef.current) {
+            setBetaCodeHash(syncedProfile.betaCodeHash);
+            writeStorageSafe(LS_BETA_CODE_HASH, syncedProfile.betaCodeHash);
+          }
+        }
+
+        const cloudHighlights = await fetchUserHighlightsFromFirestore(fbUser.uid).catch(
+          () => [] as HighlightNote[],
+        );
+        if (cloudHighlights.length > 0) {
+          setHighlights((prev) => {
+            const byId = new Map<string, HighlightNote>();
+            for (const h of cloudHighlights) {
+              byId.set(h.id, h);
+              saveHighlightOffline(h);
+            }
+            for (const h of prev) {
+              if (!byId.has(h.id)) byId.set(h.id, h);
+            }
+            return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+          });
+        }
+
         await syncLeaderboardInFirestore({
-          uid: nextProfile.uid,
-          displayName: nextProfile.displayName,
-          topSubject: courses[0]?.subject || 'Mathematics',
-          xp: nextProfile.xp,
-          streakDays: nextProfile.streakDays,
-          masteryAvg: nextProfile.masteryAvg,
-          coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
+          uid: syncedProfile.uid,
+          displayName: syncedProfile.displayName,
+          topSubject: currentCourses[0]?.subject || 'Mathematics',
+          xp: syncedProfile.xp,
+          streakDays: syncedProfile.streakDays,
+          coursesCompleted: currentCourses.filter((c) => c.messageCount >= 2).length,
           updatedAt: Date.now(),
         });
       } catch {
-        // Handled cleanly
+        profileRef.current = candidateProfile;
+        setProfile(candidateProfile);
+        saveLocalProfileSnapshot(candidateProfile);
       }
     });
     return unsubAuth;
@@ -297,20 +472,20 @@ export default function App() {
       profile.uid,
       (remoteCourses) => {
         if (remoteCourses.length > 0) {
-          setCourses((prev) => {
-            const byId = new Map(prev.map((c) => [c.id, c]));
-            for (const rc of remoteCourses) {
-              const existing = byId.get(rc.id);
-              byId.set(rc.id, {
-                ...existing,
-                ...rc,
-                coverImage: rc.coverImage || existing?.coverImage || getSubjectArtwork(rc.subject),
-              });
-            }
-            const merged = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
-            saveCoursesOffline(merged);
-            return merged;
-          });
+          const prev = coursesRef.current;
+          const byId = new Map(prev.map((c) => [c.id, c]));
+          for (const rc of remoteCourses) {
+            const existing = byId.get(rc.id);
+            byId.set(rc.id, {
+              ...existing,
+              ...rc,
+              coverImage: rc.coverImage || existing?.coverImage || getSubjectArtwork(rc.subject),
+            });
+          }
+          const merged = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+          coursesRef.current = merged;
+          setCourses(merged);
+          saveCoursesOffline(merged);
         }
       },
       (err) => console.warn('Course sync warning:', err.message),
@@ -330,7 +505,6 @@ export default function App() {
       topSubject: courses[0]?.subject || 'Mathematics',
       xp: profile.xp,
       streakDays: profile.streakDays,
-      masteryAvg: profile.masteryAvg,
       coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
       updatedAt: Date.now(),
     };
@@ -345,7 +519,6 @@ export default function App() {
       subject: draftSubject,
       summary: `Fresh ${draftSubject} chat and live interactive whiteboard.`,
       coverImage: getSubjectArtwork(draftSubject),
-      mastery: 0,
       messageCount: 0,
       offlineCached: true,
       createdAt: Date.now(),
@@ -362,19 +535,63 @@ export default function App() {
     [activeCourseId, courses, draftCourse],
   );
 
-  const handleUpdateSettings = useCallback(
-    (patch: Partial<AppSettings>) => {
-      setSettings((prev) => {
-        const next = { ...prev, ...patch };
-        saveMetaOffline('settings', next);
-        if (patch.theme && !profile.isGuest) {
-          updateUserProfileFields(profile.uid, { themePreference: patch.theme }).catch(() => {});
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    const next = { ...settingsRef.current, ...patch };
+    settingsRef.current = next;
+    setSettings(next);
+    saveMetaOffline('settings', next);
+    const currentProfile = profileRef.current;
+    if (patch.theme && !currentProfile.isGuest) {
+      updateUserProfileFields(currentProfile.uid, { themePreference: patch.theme }).catch(() => {});
+    }
+  }, []);
+
+  const triggerStudyReminder = useCallback(async (isTest = false) => {
+    const currentStreak = Math.max(1, profileRef.current.streakDays);
+    const title = isTest ? 'Epique Study Studio · Reminder Preview' : 'Time for Your Daily Study Session';
+    const body = isTest
+      ? `Daily reminder works cleanly! Keep your ${currentStreak}-day study streak climbing.`
+      : `Keep your ${currentStreak}-day streak alive with 15 focused minutes on Epique Study Studio.`;
+
+    setReminderBanner(body);
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.ready.catch(() => null);
+          if (reg && 'showNotification' in reg) {
+            await reg.showNotification(title, { body, tag: 'epique-daily-reminder' });
+            return;
+          }
         }
-        return next;
-      });
-    },
-    [profile.isGuest, profile.uid],
-  );
+        new Notification(title, { body });
+      }
+    } catch {
+      // In-app reminder banner remains visible as clean fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    const checkReminderSchedule = () => {
+      const s = settingsRef.current;
+      if (!s.dailyReminderEnabled) return;
+      const now = new Date();
+      const todayYmd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+        now.getDate(),
+      ).padStart(2, '0')}`;
+      if (s.lastReminderDate === todayYmd) return;
+      const [targetH, targetM] = (s.dailyReminderTime || '18:00').split(':').map(Number);
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const targetMins = (Number.isFinite(targetH) ? targetH : 18) * 60 + (Number.isFinite(targetM) ? targetM : 0);
+      if (nowMins >= targetMins) {
+        handleUpdateSettings({ lastReminderDate: todayYmd });
+        triggerStudyReminder(false);
+      }
+    };
+
+    checkReminderSchedule();
+    const timer = window.setInterval(checkReminderSchedule, 45000);
+    return () => window.clearInterval(timer);
+  }, [handleUpdateSettings, triggerStudyReminder]);
 
   const handleSelectCourse = useCallback((courseId: string) => {
     setHeroError(null);
@@ -392,33 +609,35 @@ export default function App() {
     (title: string, subject: string): Course => {
       const id = `course_${Date.now()}`;
       const now = Date.now();
+      const currentProfile = profileRef.current;
       const newCourse: Course = {
         id,
-        ownerId: profile.uid,
+        ownerId: currentProfile.uid,
         title: title.slice(0, 140),
         subject,
         syllabus: settings.syllabus,
         summary: `Interactive ${settings.syllabus} ${subject} workspace with live diagrams and quizzes.`,
         coverImage: getSubjectArtwork(subject),
-        mastery: 0,
         messageCount: 0,
         offlineCached: true,
         customOrder: 0,
         createdAt: now,
         updatedAt: now,
       };
-      setCourses((prev) => [newCourse, ...prev]);
+      const nextCourses = [newCourse, ...coursesRef.current];
+      coursesRef.current = nextCourses;
+      setCourses(nextCourses);
       setMessagesByCourse((prev) => ({ ...prev, [id]: [] }));
       setActiveCourseId(id);
       setSection('studio');
 
       saveCourseOffline(newCourse);
-      if (!profile.isGuest) {
+      if (!currentProfile.isGuest) {
         upsertCourseInFirestore(newCourse).catch(() => {});
       }
       return newCourse;
     },
-    [profile.isGuest, profile.uid, settings.syllabus],
+    [settings.syllabus],
   );
 
   const handleCreateCourse = useCallback(
@@ -430,37 +649,39 @@ export default function App() {
     [createCourseRecord],
   );
 
-  const handleRenameCourse = useCallback(
-    (courseId: string, title: string, subject: string) => {
-      const nextCover = getSubjectArtwork(subject);
-      setCourses((prev) =>
-        prev.map((c) => {
-          if (c.id !== courseId) return c;
-          const updated: Course = {
-            ...c,
-            title,
-            subject,
-            coverImage: nextCover,
-            updatedAt: Date.now(),
-          };
-          saveCourseOffline(updated);
-          return updated;
-        }),
-      );
-      if (!profile.isGuest) {
-        updateCourseMetadataInFirestore(courseId, {
-          title,
-          subject,
-          coverImage: nextCover,
-        }).catch(() => {});
-      }
-    },
-    [profile.isGuest],
-  );
+  const handleRenameCourse = useCallback((courseId: string, title: string, subject: string) => {
+    const nextCover = getSubjectArtwork(subject);
+    let updatedTarget: Course | null = null;
+    const nextCourses = coursesRef.current.map((c) => {
+      if (c.id !== courseId) return c;
+      updatedTarget = {
+        ...c,
+        title,
+        subject,
+        coverImage: nextCover,
+        updatedAt: Date.now(),
+      };
+      return updatedTarget;
+    });
+    coursesRef.current = nextCourses;
+    setCourses(nextCourses);
+    if (updatedTarget) {
+      saveCourseOffline(updatedTarget);
+    }
+    if (!profileRef.current.isGuest) {
+      updateCourseMetadataInFirestore(courseId, {
+        title,
+        subject,
+        coverImage: nextCover,
+      }).catch(() => {});
+    }
+  }, []);
 
   const handleDeleteCourse = useCallback(
     (courseId: string) => {
-      setCourses((prev) => prev.filter((c) => c.id !== courseId));
+      const nextCourses = coursesRef.current.filter((c) => c.id !== courseId);
+      coursesRef.current = nextCourses;
+      setCourses(nextCourses);
       setMessagesByCourse((prev) => {
         const copy = { ...prev };
         delete copy[courseId];
@@ -470,66 +691,69 @@ export default function App() {
         setActiveCourseId(NEW_SESSION_ID);
       }
       deleteCourseOffline(courseId);
-      if (!profile.isGuest) {
+      if (!profileRef.current.isGuest) {
         deleteCourseInFirestore(courseId).catch(() => {});
       }
     },
-    [activeCourseId, profile.isGuest],
+    [activeCourseId],
   );
 
-  const handleReorderCourse = useCallback((courseId: string, direction: 'up' | 'down') => {
-    setCourses((prev) => {
+  const handleReorderCourse = useCallback(
+    (courseId: string, direction: 'up' | 'down') => {
+      const prev = coursesRef.current;
       const ordered = [...prev].sort((a, b) => {
         const oa = a.customOrder ?? prev.indexOf(a);
         const ob = b.customOrder ?? prev.indexOf(b);
         return oa - ob;
       });
       const idx = ordered.findIndex((c) => c.id === courseId);
-      if (idx === -1) return prev;
-      const swapIdx = direction === 'up' ? Math.max(0, idx - 1) : Math.min(ordered.length - 1, idx + 1);
-      if (swapIdx === idx) return prev;
+      if (idx === -1) return;
+      const swapIdx =
+        direction === 'up' ? Math.max(0, idx - 1) : Math.min(ordered.length - 1, idx + 1);
+      if (swapIdx === idx) return;
       const [moved] = ordered.splice(idx, 1);
       ordered.splice(swapIdx, 0, moved);
       const updated = ordered.map((c, i) => ({ ...c, customOrder: i }));
+      coursesRef.current = updated;
+      setCourses(updated);
       saveCoursesOffline(updated);
-      return updated;
-    });
-    handleUpdateSettings({ courseSortBy: 'custom' });
-  }, [handleUpdateSettings]);
+      handleUpdateSettings({ courseSortBy: 'custom' });
+    },
+    [handleUpdateSettings],
+  );
 
   const handleLogStudyMinutes = useCallback(
     (minutes: number) => {
       const xpBonus = Math.max(5, Math.round(minutes * 3));
-      setProfile((prev) => {
-        const next: UserProfile = {
-          ...prev,
-          xp: prev.xp + xpBonus,
-          streakDays: Math.max(1, prev.streakDays),
-          studyMinutes: prev.studyMinutes + minutes,
+      const prev = profileRef.current;
+      const next: UserProfile = {
+        ...prev,
+        xp: prev.xp + xpBonus,
+        streakDays: Math.max(1, prev.streakDays),
+        studyMinutes: prev.studyMinutes + minutes,
+        updatedAt: Date.now(),
+      };
+      profileRef.current = next;
+      setProfile(next);
+      saveLocalProfileSnapshot(next);
+      if (!next.isGuest) {
+        updateUserProfileFields(next.uid, {
+          xp: next.xp,
+          streakDays: next.streakDays,
+          studyMinutes: next.studyMinutes,
+        }).catch(() => {});
+        syncLeaderboardInFirestore({
+          uid: next.uid,
+          displayName: next.displayName,
+          topSubject: activeCourse.subject,
+          xp: next.xp,
+          streakDays: next.streakDays,
+          coursesCompleted: coursesRef.current.filter((c) => c.messageCount >= 2).length,
           updatedAt: Date.now(),
-        };
-        saveLocalProfileSnapshot(next);
-        if (!next.isGuest) {
-          updateUserProfileFields(next.uid, {
-            xp: next.xp,
-            streakDays: next.streakDays,
-            studyMinutes: next.studyMinutes,
-          }).catch(() => {});
-          syncLeaderboardInFirestore({
-            uid: next.uid,
-            displayName: next.displayName,
-            topSubject: activeCourse.subject,
-            xp: next.xp,
-            streakDays: next.streakDays,
-            masteryAvg: next.masteryAvg,
-            coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
-            updatedAt: Date.now(),
-          }).catch(() => {});
-        }
-        return next;
-      });
+        }).catch(() => {});
+      }
     },
-    [activeCourse.subject, courses],
+    [activeCourse.subject],
   );
 
   const sendMessageToCourse = useCallback(
@@ -607,6 +831,7 @@ export default function App() {
 
       type TutorApiPayload = {
         error?: string;
+        code?: 'BETA_REQUIRED' | 'GUEST_TRIAL_EXPIRED' | 'RATE_LIMITED';
         temporaryBusy?: boolean;
         retryAfterMs?: number;
         sessionTitle?: string;
@@ -622,11 +847,21 @@ export default function App() {
 
       const resp = await fetch('/api/ai/tutor', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(betaTokenRef.current ? { 'x-beta-token': betaTokenRef.current } : {}),
+          ...(!profile.isGuest ? { 'x-user-uid': profile.uid } : {}),
+        },
         body: requestBody,
       });
       const payload = await parseJsonSafe<TutorApiPayload>(resp);
       if (!resp.ok) {
+        if (payload.code === 'BETA_REQUIRED') {
+          setBetaToken('');
+          writeStorageSafe(LS_BETA_TOKEN, '');
+        } else if (payload.code === 'GUEST_TRIAL_EXPIRED') {
+          setServerTrialExpired(true);
+        }
         const msg = payload.error || 'Unable to generate AI tutor response.';
         if (resp.status === 503 || resp.status === 429 || payload.temporaryBusy) {
           throw new TutorBusyError(msg, payload.retryAfterMs ?? 6000);
@@ -678,60 +913,52 @@ export default function App() {
         title: resolvedAiTitle,
         subject: resolvedAiSubject,
         coverImage: resolvedArtwork,
-        mastery: Math.min(100, course.mastery + 5),
         messageCount: course.messageCount + 2,
         offlineCached: true,
         updatedAt: Date.now(),
       };
+      const liveCourses = coursesRef.current;
       const mergedCourses = [
         updatedCourse,
-        ...courses.filter((c) => c.id !== course.id),
+        ...liveCourses.filter((c) => c.id !== course.id),
       ].sort((a, b) => b.updatedAt - a.updatedAt);
 
+      coursesRef.current = mergedCourses;
       setCourses(mergedCourses);
       saveCourseOffline(updatedCourse);
 
-      setProfile((prev) => {
-        const nextAvg = Math.round(
-          mergedCourses.reduce((sum, c) => sum + c.mastery, 0) / Math.max(1, mergedCourses.length),
-        );
-        const next: UserProfile = {
-          ...prev,
-          xp: prev.xp + xpGain,
-          streakDays: Math.max(1, prev.streakDays),
-          studyMinutes: prev.studyMinutes + 5,
-          masteryAvg: nextAvg,
-          updatedAt: Date.now(),
-        };
-        saveLocalProfileSnapshot(next);
-        if (!next.isGuest) {
-          updateUserProfileFields(next.uid, {
-            xp: next.xp,
-            streakDays: next.streakDays,
-            studyMinutes: next.studyMinutes,
-            masteryAvg: next.masteryAvg,
-          }).catch(() => {});
-          syncLeaderboardInFirestore({
-            uid: next.uid,
-            displayName: next.displayName,
-            topSubject: updatedCourse.subject,
-            xp: next.xp,
-            streakDays: next.streakDays,
-            masteryAvg: next.masteryAvg,
-            coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
-            updatedAt: Date.now(),
-          }).catch(() => {});
-        }
-        return next;
-      });
+      const prevProfile = profileRef.current;
+      const nextProfile: UserProfile = {
+        ...prevProfile,
+        xp: prevProfile.xp + xpGain,
+        streakDays: Math.max(1, prevProfile.streakDays),
+        studyMinutes: prevProfile.studyMinutes + 5,
+        updatedAt: Date.now(),
+      };
+      profileRef.current = nextProfile;
+      setProfile(nextProfile);
+      saveLocalProfileSnapshot(nextProfile);
 
-      if (!profile.isGuest) {
+      if (!nextProfile.isGuest) {
+        updateUserProfileFields(nextProfile.uid, {
+          xp: nextProfile.xp,
+          streakDays: nextProfile.streakDays,
+          studyMinutes: nextProfile.studyMinutes,
+        }).catch(() => {});
+        syncLeaderboardInFirestore({
+          uid: nextProfile.uid,
+          displayName: nextProfile.displayName,
+          topSubject: updatedCourse.subject,
+          xp: nextProfile.xp,
+          streakDays: nextProfile.streakDays,
+          coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
+          updatedAt: Date.now(),
+        }).catch(() => {});
         upsertCourseInFirestore(updatedCourse).catch(() => {});
         createMessageInFirestore(aiMsg).catch(() => {});
       }
     },
     [
-      courses,
       createCourseRecord,
       messagesByCourse,
       profile.isGuest,
@@ -782,42 +1009,49 @@ export default function App() {
 
       const updatedCourse: Course = {
         ...targetCourse,
-        mastery: Math.min(100, targetCourse.mastery + 5),
         updatedAt: Date.now(),
       };
       const mergedCourses = [
         updatedCourse,
-        ...courses.filter((c) => c.id !== targetCourse.id),
+        ...coursesRef.current.filter((c) => c.id !== targetCourse.id),
       ].sort((a, b) => b.updatedAt - a.updatedAt);
 
+      coursesRef.current = mergedCourses;
       setCourses(mergedCourses);
       saveCourseOffline(updatedCourse);
 
-      setProfile((prev) => {
-        const next: UserProfile = {
-          ...prev,
-          xp: prev.xp + 15,
-          streakDays: Math.max(1, prev.streakDays),
-          studyMinutes: prev.studyMinutes + 2,
-          updatedAt: Date.now(),
-        };
-        saveLocalProfileSnapshot(next);
-        if (!next.isGuest) {
-          syncLeaderboardInFirestore({
-            uid: next.uid,
-            displayName: next.displayName,
-            topSubject: updatedCourse.subject,
-            xp: next.xp,
-            streakDays: next.streakDays,
-            masteryAvg: next.masteryAvg,
-            coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
-            updatedAt: Date.now(),
-          }).catch(() => {});
+      const prev = profileRef.current;
+      const next: UserProfile = {
+        ...prev,
+        xp: prev.xp + 15,
+        streakDays: Math.max(1, prev.streakDays),
+        studyMinutes: prev.studyMinutes + 2,
+        updatedAt: Date.now(),
+      };
+      profileRef.current = next;
+      setProfile(next);
+      saveLocalProfileSnapshot(next);
+      if (!next.isGuest) {
+        if (!updatedCourse.id.startsWith('seed_')) {
+          upsertCourseInFirestore(updatedCourse).catch(() => {});
         }
-        return next;
-      });
+        updateUserProfileFields(next.uid, {
+          xp: next.xp,
+          streakDays: next.streakDays,
+          studyMinutes: next.studyMinutes,
+        }).catch(() => {});
+        syncLeaderboardInFirestore({
+          uid: next.uid,
+          displayName: next.displayName,
+          topSubject: updatedCourse.subject,
+          xp: next.xp,
+          streakDays: next.streakDays,
+          coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
     },
-    [activeCourse, courses],
+    [activeCourse],
   );
 
   const handleStartNewSession = useCallback(
@@ -952,6 +1186,60 @@ export default function App() {
     [handleOpenFreshStudio],
   );
 
+  const isBetaActivated = Boolean(betaToken || (!profile.isGuest && profile.betaUnlocked));
+  const trialRemainingMs =
+    profile.isGuest && betaToken && trialStartedAt > 0
+      ? Math.max(0, GUEST_TRIAL_MS - Math.max(0, nowTick - trialStartedAt))
+      : GUEST_TRIAL_MS;
+  const isGuestTrialExpired =
+    profile.isGuest && Boolean(betaToken) && (serverTrialExpired || (trialStartedAt > 0 && trialRemainingMs <= 0));
+  const gateMode: 'code_required' | 'trial_expired' | null =
+    authReady && !isBetaActivated
+      ? 'code_required'
+      : isGuestTrialExpired
+        ? 'trial_expired'
+        : null;
+
+  const handleRedeemSuccess = useCallback(
+    ({
+      betaToken: newToken,
+      trialStartedAt: startedAt,
+      codeHash,
+    }: {
+      betaToken: string;
+      trialStartedAt: number;
+      codeHash: string;
+    }) => {
+      betaTokenRef.current = newToken;
+      betaCodeHashRef.current = codeHash;
+      setBetaToken(newToken);
+      setBetaCodeHash(codeHash);
+      setTrialStartedAt(startedAt);
+      setServerTrialExpired(false);
+      setNowTick(Date.now());
+      writeStorageSafe(LS_BETA_TOKEN, newToken);
+      writeStorageSafe(LS_BETA_CODE_HASH, codeHash);
+      writeStorageSafe(LS_BETA_TRIAL_AT, String(startedAt));
+
+      const cur = profileRef.current;
+      if (!cur.isGuest) {
+        const next: UserProfile = {
+          ...cur,
+          betaUnlocked: true,
+          betaCodeHash: codeHash,
+        };
+        profileRef.current = next;
+        setProfile(next);
+        saveLocalProfileSnapshot(next);
+        updateUserProfileFields(cur.uid, {
+          betaUnlocked: true,
+          betaCodeHash: codeHash,
+        }).catch(() => {});
+      }
+    },
+    [],
+  );
+
   return (
     <ErrorBoundary>
       <div
@@ -970,7 +1258,7 @@ export default function App() {
                   className="inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-neutral-950 dark:text-white whitespace-nowrap shrink-0"
                 >
                   <BrandLogo className="w-8 h-8" />
-                  <span>Epique Study</span>
+                  <span>Epique Study Studio</span>
                 </button>
 
                 {/* Desktop Segmented Capsule Nav */}
@@ -1011,7 +1299,7 @@ export default function App() {
                   })}
                 </nav>
 
-                {/* Compact Actions: Google Sign-In, Theme Toggle, Settings */}
+                {/* Compact Actions: Google Sign-In (with Beta Guest Preview Countdown), Theme Toggle, Settings */}
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   {profile.isGuest && (
                     <button
@@ -1021,7 +1309,11 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-[11px] sm:text-xs font-semibold shadow-xs hover:opacity-90 transition-opacity whitespace-nowrap"
                     >
                       <LogIn className="w-3.5 h-3.5" />
-                      <span>Sign in</span>
+                      <span>
+                        {betaToken && trialStartedAt > 0
+                          ? `Sign in · ${formatCompactCountdown(trialRemainingMs)}`
+                          : 'Sign in'}
+                      </span>
                     </button>
                   )}
 
@@ -1061,6 +1353,39 @@ export default function App() {
               className="pointer-events-none h-5 bg-gradient-to-b from-[#F4F4F6]/90 via-[#F4F4F6]/45 to-transparent dark:from-[#0B0B0D]/90 dark:via-[#0B0B0D]/45 dark:to-transparent"
             />
           </header>
+        )}
+
+        {reminderBanner && (
+          <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-2">
+            <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs text-emerald-900 dark:text-emerald-100 flex items-center justify-between gap-2 shadow-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <Bell className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                <span className="truncate font-medium">{reminderBanner}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {section !== 'studio' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReminderBanner(null);
+                      handleOpenFreshStudio();
+                    }}
+                    className="rounded-full bg-emerald-700 dark:bg-emerald-400 text-white dark:text-neutral-950 px-3 py-1 text-[11px] font-semibold"
+                  >
+                    Open Studio
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setReminderBanner(null)}
+                  aria-label="Dismiss reminder"
+                  className="w-6 h-6 rounded-full hover:bg-emerald-200/50 dark:hover:bg-emerald-800/40 inline-flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {authError && section !== 'profile' && (
@@ -1135,6 +1460,7 @@ export default function App() {
                   }
                   onUseOfflineFallback={handleLoadOfflineFallback}
                   onHighlight={handleAddHighlight}
+                  onDeleteHighlight={handleDeleteHighlight}
                   onUpdateSettings={handleUpdateSettings}
                   onBackHome={() => handleSectionSelect('home')}
                   whiteboardSnapshot={whiteboardSnapshots[activeCourse.id] ?? null}
@@ -1192,7 +1518,7 @@ export default function App() {
           <footer className="hidden md:block bg-gradient-to-b from-transparent via-[#F4F4F6]/80 to-[#F4F4F6] dark:via-[#0B0B0D]/80 dark:to-[#0B0B0D] pt-6">
             <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
               <span className="font-semibold text-neutral-700 dark:text-neutral-300">
-                Epique Study · Interactive AI Whiteboard & Study Studio
+                Epique Study Studio · Epique Technologies
               </span>
               <div className="flex items-center gap-5">
                 <button
@@ -1287,7 +1613,27 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
           settings={settings}
           onUpdateSettings={handleUpdateSettings}
+          onSendTestReminder={() => triggerStudyReminder(true)}
+          isGuest={profile.isGuest}
+          betaUnlocked={isBetaActivated}
+          guestTrialRemainingMs={profile.isGuest && betaToken && trialStartedAt > 0 ? trialRemainingMs : null}
         />
+
+        {gateMode && (
+          <BetaAccessGate
+            mode={gateMode}
+            trialRemainingMs={trialRemainingMs}
+            isGuest={profile.isGuest}
+            authError={
+              authError ||
+              (!profile.isGuest && !isBetaActivated
+                ? 'Signed in cleanly. Now enter a one-time Beta Access Code to activate Epique Study Studio.'
+                : null)
+            }
+            onRedeemSuccess={handleRedeemSuccess}
+            onSignInGoogle={handleSignInGoogle}
+          />
+        )}
 
         <OfflineIndicator />
       </div>

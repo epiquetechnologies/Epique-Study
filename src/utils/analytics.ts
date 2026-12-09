@@ -11,38 +11,32 @@ export function clamp(value: number, min: number, max: number): number {
 
 /**
  * Computes Ebbinghaus-inspired memory retention (0-100) based on days elapsed
- * since last review and current mastery strength.
+ * since last review and practice session depth (no mastery denominator).
  */
-export function computeRetentionDecay(daysSinceLastStudy: number, mastery: number): number {
+export function computeRetentionDecay(daysSinceLastStudy: number, sessionCount: number): number {
   const safeDays = Math.max(0, daysSinceLastStudy);
-  const safeMastery = clamp(mastery, 5, 100);
-  // Stability scales with mastery: higher mastery slows forgetting
-  const stabilityDays = 1.5 + (safeMastery / 100) * 14;
+  const stabilityDays = 1.5 + clamp(sessionCount, 0, 20) * 0.7;
   const retention = Math.round(100 * Math.exp(-safeDays / stabilityDays));
   return clamp(retention, 12, 100);
 }
 
 /**
- * Computes per-course predictive exam readiness and spaced repetition urgency.
+ * Computes per-course spaced repetition priority and XP growth potential
+ * without using artificial percentage mastery denominators.
  */
-export function forecastCourseMastery(
+export function forecastCourseReview(
   courses: Course[],
   nowMs: number = Date.now(),
 ): PredictiveCourseForecast[] {
   return courses.map((course) => {
     const daysElapsed = Math.max(0, (nowMs - course.updatedAt) / (1000 * 60 * 60 * 24));
-    const retentionScore = computeRetentionDecay(daysElapsed, course.mastery);
-    const momentum = Math.min(14, Math.round(course.messageCount * 1.4));
-    const predicted7DayMastery = clamp(
-      Math.round(course.mastery * 0.75 + retentionScore * 0.25 + momentum),
-      0,
-      100,
-    );
+    const retentionScore = computeRetentionDecay(daysElapsed, course.messageCount);
+    const projectedXpGain = 25 + Math.min(45, course.messageCount * 5);
 
     let reviewPriority: 'High' | 'Medium' | 'Low' = 'Low';
-    if (retentionScore < 65 || course.mastery < 55) {
+    if (retentionScore < 65 || course.messageCount < 2) {
       reviewPriority = 'High';
-    } else if (retentionScore < 84 || course.mastery < 80) {
+    } else if (retentionScore < 84 || course.messageCount < 6) {
       reviewPriority = 'Medium';
     }
 
@@ -53,9 +47,9 @@ export function forecastCourseMastery(
       courseId: course.id,
       title: course.title,
       subject: course.subject,
-      currentMastery: Math.round(course.mastery),
+      sessionCount: course.messageCount,
       retentionScore,
-      predicted7DayMastery,
+      projectedXpGain,
       reviewPriority,
       recommendedMinutes,
     };
@@ -63,26 +57,27 @@ export function forecastCourseMastery(
 }
 
 /**
- * Generates a 7-day projected readiness curve given current courses & study pace.
+ * Generates a smooth 7-day XP trajectory given current XP, streak, and study cadence.
  */
-export function calculateMasteryTrajectory(
-  courses: Course[],
+export function calculateXpTrajectory(
+  currentXp: number,
+  streakDays: number,
   studyMinutes: number,
 ): TrajectoryPoint[] {
-  const avgMastery =
-    courses.length > 0
-      ? courses.reduce((acc, c) => acc + c.mastery, 0) / courses.length
-      : 48;
-  const dailyBoost = clamp(1.4 + studyMinutes / 180, 1.5, 4.5);
+  const safeXp = Math.max(0, Math.round(currentXp));
+  const dailyPace = Math.round(35 + clamp(streakDays, 0, 30) * 8 + clamp(studyMinutes, 0, 600) * 0.2);
+  const baselinePace = Math.round(dailyPace * 0.35);
   const labels = ['Today', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6', 'Day 7'];
 
   return labels.map((dayLabel, idx) => {
-    const projectedScore = clamp(Math.round(avgMastery + idx * dailyBoost), 0, 99);
-    const baselineScore = clamp(Math.round(avgMastery - idx * 1.1), 0, 99);
+    // Organic accelerating curve factor with streak momentum
+    const curveFactor = idx + Math.pow(idx / 6, 1.45) * 1.4;
+    const projectedXp = Math.round(safeXp + dailyPace * curveFactor);
+    const baselineXp = Math.round(safeXp + baselinePace * idx * 0.6);
     return {
       dayLabel,
-      projectedScore,
-      baselineScore,
+      projectedXp,
+      baselineXp,
     };
   });
 }
@@ -98,12 +93,12 @@ export function computeXpGain(promptLength: number, hasDiagram: boolean): number
 }
 
 /**
- * Deterministic leaderboard ranking sorted by XP desc, then masteryAvg desc.
+ * Deterministic leaderboard ranking sorted by XP desc, then streakDays desc.
  */
 export function rankLeaderboard(entries: LeaderboardEntry[]): LeaderboardEntry[] {
   return [...entries].sort((a, b) => {
     if (b.xp !== a.xp) return b.xp - a.xp;
-    if (b.masteryAvg !== a.masteryAvg) return b.masteryAvg - a.masteryAvg;
+    if (b.streakDays !== a.streakDays) return b.streakDays - a.streakDays;
     return a.displayName.localeCompare(b.displayName);
   });
 }

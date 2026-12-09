@@ -41,7 +41,10 @@ import type {
 } from '../types/study';
 import { cleanTextForSpeech } from '../utils/analytics';
 import { exportStudyToPdf, shareStudySession } from '../utils/pdfExport';
-import { InteractiveStudyWidgets } from './InteractiveStudyWidgets';
+import {
+  InteractiveStudyWidgets,
+  type DynamicUiCallbackPayload,
+} from './InteractiveStudyWidgets';
 import { DiagramPreviewSvg, LiveWhiteboard } from './LiveWhiteboard';
 import { MarkdownMath } from './MarkdownMath';
 
@@ -67,6 +70,7 @@ interface TutorStudioViewProps {
   ) => Promise<void>;
   onUseOfflineFallback?: (prompt: string) => void;
   onHighlight: (excerpt: string, color: HighlightColor) => void;
+  onDeleteHighlight?: (id: string) => void;
   onUpdateSettings?: (patch: Partial<AppSettings>) => void;
   onBackHome: () => void;
   whiteboardSnapshot: string | null;
@@ -204,6 +208,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   onSendMessage,
   onUseOfflineFallback,
   onHighlight,
+  onDeleteHighlight,
   onUpdateSettings,
   onBackHome,
   whiteboardSnapshot,
@@ -681,19 +686,41 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setBoardOpen(false);
     }
+    setWaitlist(null);
     setSending(true);
     setErrorMsg(null);
     try {
       await onSendMessage(notePrompt, imageBase64);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not analyze whiteboard.');
+      const info = isTemporaryBusyMessage(err);
+      if (info.busy) {
+        setWaitlist({
+          prompt: notePrompt,
+          secondsLeft: info.retryAfterSec,
+          attempt: 1,
+          active: true,
+        });
+      } else {
+        setErrorMsg(info.text);
+      }
     } finally {
       setSending(false);
     }
   };
 
-  const handleExportPdf = () => {
-    exportStudyToPdf({
+  const handleDynamicUiEvent = async (payload: DynamicUiCallbackPayload) => {
+    if (isBusy) return;
+    const statePairs = Object.entries(payload.state)
+      .map(([k, v]) => `${k}=${typeof v === 'number' ? Number(v.toFixed(3)) : String(v)}`)
+      .join(', ');
+    const eventPrompt = `[Interactive UI · ${payload.widgetTitle}] ${payload.instruction}${
+      statePairs ? `\nLive UI state: ${statePairs}` : ''
+    }`;
+    await sendPrompt(eventPrompt, false, 0);
+  };
+
+  const handleExportPdf = async () => {
+    await exportStudyToPdf({
       title: isFreshDraft ? `${course.subject} Study Notes` : course.title,
       subject: course.subject,
       messages,
@@ -1227,7 +1254,11 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                             onSpeak={() => speakMessage(msg.id, msg.content)}
                             onHighlight={(excerpt, color) => {
                               onHighlight(excerpt, color);
-                              showToast('Saved pill highlight');
+                              showToast('Saved highlight');
+                            }}
+                            onDeleteHighlight={(id) => {
+                              onDeleteHighlight?.(id);
+                              showToast('Highlight removed');
                             }}
                             onSendToBoard={(snippet) => {
                               setPinnedBoardText(snippet);
@@ -1267,6 +1298,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                               widgets={msg.widgets}
                               subject={course.subject}
                               onWidgetSolved={onWidgetSolved}
+                              onDynamicUiEvent={handleDynamicUiEvent}
                             />
                           )}
 

@@ -172,6 +172,54 @@ export interface CustomThemeWidget {
   takeaway?: string;
 }
 
+export interface DynamicUiElement {
+  id: string;
+  type:
+    | 'slider'
+    | 'toggle'
+    | 'stepper'
+    | 'button'
+    | 'input'
+    | 'select'
+    | 'meter'
+    | 'stat'
+    | 'callout';
+  label: string;
+  stateKey?: string;
+  valueExpr?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: string[];
+  placeholder?: string;
+  description?: string;
+  variant?: 'primary' | 'secondary' | 'accent';
+}
+
+export interface DynamicUiTrigger {
+  id: string;
+  on: 'click' | 'change' | 'threshold';
+  targetIdOrKey: string;
+  conditionExpr?: string;
+  instruction: string;
+  sendDataKeys?: string[];
+  autoSendToAi?: boolean;
+}
+
+export interface DynamicUiWidget {
+  id: string;
+  kind: 'dynamic_ui';
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
+  initialState: Record<string, string | number | boolean>;
+  elements: DynamicUiElement[];
+  triggers?: DynamicUiTrigger[];
+  takeaway?: string;
+}
+
 export interface EducationalResource {
   id: string;
   title: string;
@@ -187,7 +235,8 @@ export type StudyWidget =
   | SortOrderWidget
   | StructuredBreakdownWidget
   | CodeRunnerWidget
-  | CustomThemeWidget;
+  | CustomThemeWidget
+  | DynamicUiWidget;
 
 export interface TextbookSubtopic {
   id: string;
@@ -222,7 +271,7 @@ export interface Course {
   subject: string;
   summary: string;
   coverImage: string;
-  mastery: number;
+  mastery?: number;
   messageCount: number;
   offlineCached: boolean;
   syllabus?: SyllabusBoard;
@@ -254,7 +303,9 @@ export interface UserProfile {
   xp: number;
   streakDays: number;
   studyMinutes: number;
-  masteryAvg: number;
+  masteryAvg?: number;
+  betaUnlocked?: boolean;
+  betaCodeHash?: string;
   isGuest: boolean;
   createdAt: number;
   updatedAt: number;
@@ -266,7 +317,7 @@ export interface LeaderboardEntry {
   topSubject: string;
   xp: number;
   streakDays: number;
-  masteryAvg: number;
+  masteryAvg?: number;
   coursesCompleted: number;
   updatedAt: number;
 }
@@ -275,17 +326,17 @@ export interface PredictiveCourseForecast {
   courseId: string;
   title: string;
   subject: string;
-  currentMastery: number;
+  sessionCount: number;
   retentionScore: number;
-  predicted7DayMastery: number;
+  projectedXpGain: number;
   reviewPriority: 'High' | 'Medium' | 'Low';
   recommendedMinutes: number;
 }
 
 export interface TrajectoryPoint {
   dayLabel: string;
-  projectedScore: number;
-  baselineScore: number;
+  projectedXp: number;
+  baselineXp: number;
 }
 
 export type AiReliabilityMode = 'adaptive' | 'high_stability' | 'ultra_fast';
@@ -303,5 +354,8 @@ export interface AppSettings {
   courseSortBy: CourseSortOption;
   aiReliabilityMode?: AiReliabilityMode;
   toneRatio?: number;
+  dailyReminderEnabled?: boolean;
+  dailyReminderTime?: string;
+  lastReminderDate?: string;
 }
 

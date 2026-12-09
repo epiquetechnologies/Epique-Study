@@ -42,3 +42,12 @@ test('Dirty Dozen constraints: PII isolation, email verification, and size limit
   assert.ok(!blueprint.entities.LeaderboardEntry.properties.email);
   assert.match(rules, /diagram\.steps\.size\(\) <= 60/);
 });
+
+test('UserProfile supports betaUnlocked and betaCodeHash while keeping legacy mastery optional', () => {
+  assert.match(rules, /betaUnlocked/);
+  assert.match(rules, /betaCodeHash/);
+  assert.ok(blueprint.entities.UserProfile.properties.betaUnlocked);
+  assert.ok(blueprint.entities.UserProfile.properties.betaCodeHash);
+  assert.ok(!blueprint.entities.Course.required.includes('mastery'));
+  assert.ok(!blueprint.entities.UserProfile.required.includes('masteryAvg'));
+});

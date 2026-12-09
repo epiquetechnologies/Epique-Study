@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { StudyMessage } from '../types/study';
 import { stripLatexToReadableText } from './latexUtils';
+import { registerLoraPdfFont } from './loraPdfFont';
 
 export function markdownToPlainPdfText(md: string): string {
   return stripLatexToReadableText(md);
@@ -11,7 +12,6 @@ function drawEpiqueCrest(doc: jsPDF, x: number, y: number) {
   doc.roundedRect(x, y, 24, 24, 6, 6, 'F');
   doc.setDrawColor(255, 255, 255);
   doc.setLineWidth(1.3);
-  // Stylized open book strokes matching BrandLogo
   doc.line(x + 12, y + 6, x + 12, y + 18);
   doc.line(x + 5, y + 7, x + 12, y + 9);
   doc.line(x + 19, y + 7, x + 12, y + 9);
@@ -30,7 +30,9 @@ function formatWidgetSummaryForPdf(msg: StudyMessage): string[] {
       w.options.forEach((opt, i) => {
         lines.push(`   ${String.fromCharCode(65 + i)}. ${stripLatexToReadableText(opt)}`);
       });
-      lines.push(`   Answer: ${String.fromCharCode(65 + w.correctIndex)} - ${stripLatexToReadableText(w.explanation)}`);
+      lines.push(
+        `   Answer: ${String.fromCharCode(65 + w.correctIndex)} - ${stripLatexToReadableText(w.explanation)}`,
+      );
     } else if (w.kind === 'select_blank') {
       const assembled = w.promptParts
         .map((p, i) =>
@@ -60,7 +62,7 @@ function formatWidgetSummaryForPdf(msg: StudyMessage): string[] {
     } else if (w.kind === 'custom_widget') {
       lines.push(`[Study Card - ${w.mode.toUpperCase()}] ${stripLatexToReadableText(w.title)}`);
       for (const item of w.items) {
-        lines.push(`   • ${stripLatexToReadableText(item.label)}: ${stripLatexToReadableText(item.detail)}`);
+        lines.push(`   * ${stripLatexToReadableText(item.label)}: ${stripLatexToReadableText(item.detail)}`);
         if (item.formula) {
           lines.push(`     Formula: ${stripLatexToReadableText(item.formula)}`);
         }
@@ -68,12 +70,17 @@ function formatWidgetSummaryForPdf(msg: StudyMessage): string[] {
       if (w.takeaway) {
         lines.push(`   Key Takeaway: ${stripLatexToReadableText(w.takeaway)}`);
       }
+    } else if (w.kind === 'dynamic_ui') {
+      lines.push(`[Interactive Module] ${stripLatexToReadableText(w.title)}`);
+      if (w.subtitle) {
+        lines.push(`   ${stripLatexToReadableText(w.subtitle)}`);
+      }
     }
   }
   return lines;
 }
 
-function applyEpiqueWatermarkAndFooters(doc: jsPDF, subject: string) {
+function applyEpiqueWatermarkAndFooters(doc: jsPDF, subject: string, fontFamily: string) {
   const totalPages = doc.getNumberOfPages();
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
@@ -82,14 +89,14 @@ function applyEpiqueWatermarkAndFooters(doc: jsPDF, subject: string) {
   for (let p = 1; p <= totalPages; p++) {
     doc.setPage(p);
 
-    // Translucent diagonal Epique Study watermark across each page
+    // Translucent diagonal Epique Study Studio watermark across each page
     doc.saveGraphicsState();
-    const gState = doc.GState({ opacity: 0.065 });
+    const gState = doc.GState({ opacity: 0.055 });
     doc.setGState(gState);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(48);
+    doc.setFont(fontFamily, 'bold');
+    doc.setFontSize(38);
     doc.setTextColor(20, 20, 24);
-    doc.text('EPIQUE STUDY', pageWidth / 2, pageHeight / 2 + 40, {
+    doc.text('EPIQUE STUDY STUDIO', pageWidth / 2, pageHeight / 2 + 40, {
       align: 'center',
       angle: 36,
     });
@@ -100,14 +107,14 @@ function applyEpiqueWatermarkAndFooters(doc: jsPDF, subject: string) {
     doc.setLineWidth(0.7);
     doc.line(margin, pageHeight - 36, pageWidth - margin, pageHeight - 36);
 
-    doc.setFont('helvetica', 'bold');
+    doc.setFont(fontFamily, 'bold');
     doc.setFontSize(8.5);
-    doc.setTextColor(70, 70, 80);
-    doc.text('Epique Study', margin, pageHeight - 22);
+    doc.setTextColor(55, 55, 65);
+    doc.text('Epique Study Studio', margin, pageHeight - 22);
 
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(fontFamily, 'normal');
     doc.setTextColor(120, 120, 130);
-    doc.text(` · Verified ${subject} Notes`, margin + 58, pageHeight - 22);
+    doc.text(` · Epique Technologies · Verified ${subject} Notes`, margin + 84, pageHeight - 22);
 
     doc.text(`Page ${p} of ${totalPages}`, pageWidth - margin, pageHeight - 22, {
       align: 'right',
@@ -115,14 +122,15 @@ function applyEpiqueWatermarkAndFooters(doc: jsPDF, subject: string) {
   }
 }
 
-export function exportStudyToPdf(params: {
+export async function exportStudyToPdf(params: {
   title: string;
   subject: string;
   messages: StudyMessage[];
   whiteboardDataUrl?: string | null;
-}): void {
+}): Promise<void> {
   const { title, subject, messages, whiteboardDataUrl } = params;
   const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+  const fontFamily = await registerLoraPdfFont(doc);
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 44;
@@ -137,21 +145,21 @@ export function exportStudyToPdf(params: {
     }
   };
 
-  // Editorial Brand Header with Epique Study Crest
+  // Editorial Brand Header with Epique Study Studio Crest
   drawEpiqueCrest(doc, margin, y - 4);
-  doc.setFont('helvetica', 'bold');
+  doc.setFont(fontFamily, 'bold');
   doc.setFontSize(17);
   doc.setTextColor(20, 20, 22);
-  const safeTitle = stripLatexToReadableText(title || 'Epique Study Session');
+  const safeTitle = stripLatexToReadableText(title || 'Epique Study Studio Session');
   const titleLines = doc.splitTextToSize(safeTitle, contentWidth - 34) as string[];
   doc.text(titleLines, margin + 34, y + 8);
   y += Math.max(26, titleLines.length * 21) + 4;
 
-  doc.setFont('helvetica', 'normal');
+  doc.setFont(fontFamily, 'italic');
   doc.setFontSize(9.5);
   doc.setTextColor(100, 100, 110);
   doc.text(
-    `Epique Study  ·  ${stripLatexToReadableText(subject)}  ·  ${new Date().toLocaleDateString()}`,
+    `Epique Study Studio  ·  ${stripLatexToReadableText(subject)}  ·  ${new Date().toLocaleDateString()}`,
     margin,
     y,
   );
@@ -165,7 +173,7 @@ export function exportStudyToPdf(params: {
     const imgWidth = contentWidth;
     const imgHeight = (imgWidth * 520) / 800;
     ensureSpace(imgHeight + 28);
-    doc.setFont('helvetica', 'bold');
+    doc.setFont(fontFamily, 'bold');
     doc.setFontSize(10);
     doc.setTextColor(60, 60, 70);
     doc.text('Whiteboard Illustration', margin, y);
@@ -176,8 +184,8 @@ export function exportStudyToPdf(params: {
 
   for (const msg of messages) {
     ensureSpace(44);
-    const speaker = msg.role === 'user' ? 'Student' : 'Epique Study Tutor';
-    doc.setFont('helvetica', 'bold');
+    const speaker = msg.role === 'user' ? 'Student' : 'Epique Study Studio Tutor';
+    doc.setFont(fontFamily, 'bold');
     doc.setFontSize(10);
     doc.setTextColor(
       msg.role === 'user' ? 37 : 20,
@@ -189,7 +197,7 @@ export function exportStudyToPdf(params: {
 
     const cleanBody = markdownToPlainPdfText(msg.content);
     const bodyLines = doc.splitTextToSize(cleanBody, contentWidth) as string[];
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(fontFamily, 'normal');
     doc.setFontSize(10.5);
     doc.setTextColor(32, 32, 36);
 
@@ -202,7 +210,7 @@ export function exportStudyToPdf(params: {
     const widgetLines = formatWidgetSummaryForPdf(msg);
     if (widgetLines.length > 0) {
       y += 4;
-      doc.setFont('helvetica', 'normal');
+      doc.setFont(fontFamily, 'normal');
       doc.setFontSize(9.5);
       doc.setTextColor(55, 55, 65);
       for (const rawWLine of widgetLines) {
@@ -218,12 +226,12 @@ export function exportStudyToPdf(params: {
     if (msg.keywords && msg.keywords.length > 0) {
       ensureSpace(26);
       y += 4;
-      doc.setFont('helvetica', 'bold');
+      doc.setFont(fontFamily, 'bold');
       doc.setFontSize(9.5);
       doc.setTextColor(80, 80, 90);
       doc.text('Key Terms:', margin, y);
       y += 13;
-      doc.setFont('helvetica', 'normal');
+      doc.setFont(fontFamily, 'normal');
       for (const kw of msg.keywords) {
         const kwText = `* ${stripLatexToReadableText(kw.term)}: ${stripLatexToReadableText(kw.definition)}`;
         const kwLines = doc.splitTextToSize(kwText, contentWidth - 10) as string[];
@@ -237,33 +245,33 @@ export function exportStudyToPdf(params: {
     y += 14;
   }
 
-  // Closing Epique Study Signature Block
+  // Closing Signature Block
   ensureSpace(58);
   y += 6;
   doc.setDrawColor(215, 215, 224);
-  doc.line(margin, y, margin + 180, y);
+  doc.line(margin, y, margin + 210, y);
   y += 14;
-  doc.setFont('helvetica', 'bold');
+  doc.setFont(fontFamily, 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(20, 20, 24);
-  doc.text('Epique Study Signature', margin, y);
-  doc.setFont('helvetica', 'normal');
+  doc.text('Epique Study Studio · Epique Technologies', margin, y);
+  doc.setFont(fontFamily, 'italic');
   doc.setFontSize(8.5);
   doc.setTextColor(110, 110, 120);
   doc.text(
-    `Generated by Epique Study · Interactive AI Whiteboard & Syllabus Studio`,
+    'Generated by Epique Study Studio · Interactive AI Whiteboard & Syllabus Studio',
     margin,
     y + 13,
   );
 
-  applyEpiqueWatermarkAndFooters(doc, stripLatexToReadableText(subject));
+  applyEpiqueWatermarkAndFooters(doc, stripLatexToReadableText(subject), fontFamily);
 
-  const safeSlug = (title || 'epique-study-notes')
+  const safeSlug = (title || 'epique-study-studio-notes')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '')
     .slice(0, 64);
-  doc.save(`${safeSlug || 'epique-study'}.pdf`);
+  doc.save(`${safeSlug || 'epique-study-studio'}.pdf`);
 }
 
 export async function shareStudySession(params: {
@@ -278,18 +286,18 @@ export async function shareStudySession(params: {
     .join('\n\n')
     .slice(0, 2400);
 
-  const shareText = `${title} (${subject}) — Epique Study\n\n${excerpt}`;
+  const shareText = `${title} (${subject}) — Epique Study Studio\n\n${excerpt}`;
 
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       await navigator.share({
-        title: `${title} — Epique Study`,
+        title: `${title} — Epique Study Studio`,
         text: shareText,
       });
       return 'shared';
     }
   } catch {
-    // Fall back to clipboard if user cancels or share unsupported in iframe
+    // Fall back to clipboard
   }
 
   try {

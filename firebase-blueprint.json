@@ -36,6 +36,13 @@
         "masteryAvg": {
           "type": "number"
         },
+        "betaUnlocked": {
+          "type": "boolean"
+        },
+        "betaCodeHash": {
+          "type": "string",
+          "maxLength": 128
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -45,11 +52,11 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "displayName", "themePreference", "xp", "streakDays", "studyMinutes", "masteryAvg", "createdAt", "updatedAt"]
+      "required": ["uid", "displayName", "themePreference", "xp", "streakDays", "studyMinutes", "createdAt", "updatedAt"]
     },
     "Course": {
       "title": "Course",
-      "description": "Study course thread with cover artwork and mastery tracking",
+      "description": "Study course thread with cover artwork and session tracking",
       "type": "object",
       "properties": {
         "id": {
@@ -100,7 +107,7 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "ownerId", "title", "subject", "summary", "coverImage", "mastery", "messageCount", "offlineCached", "createdAt", "updatedAt"]
+      "required": ["id", "ownerId", "title", "subject", "summary", "coverImage", "messageCount", "offlineCached", "createdAt", "updatedAt"]
     },
     "StudyMessage": {
       "title": "StudyMessage",
@@ -148,6 +155,14 @@
         "predictiveTip": {
           "type": "string",
           "maxLength": 500
+        },
+        "keywords": {
+          "type": "array",
+          "description": "Key vocabulary definitions extracted by the tutor"
+        },
+        "widgets": {
+          "type": "array",
+          "description": "Interactive quizzes, code labs, or dynamic UI widgets"
         },
         "createdAt": {
           "type": "string",
@@ -238,7 +253,7 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "displayName", "topSubject", "xp", "streakDays", "masteryAvg", "coursesCompleted", "updatedAt"]
+      "required": ["uid", "displayName", "topSubject", "xp", "streakDays", "coursesCompleted", "updatedAt"]
     }
   },
   "firestore": {

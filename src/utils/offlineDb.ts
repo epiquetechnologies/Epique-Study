@@ -251,6 +251,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   courseSortBy: 'syllabus',
   aiReliabilityMode: 'adaptive',
   toneRatio: 35,
+  dailyReminderEnabled: false,
+  dailyReminderTime: '18:00',
+  lastReminderDate: '',
 };
 
 export function saveLocalProfileSnapshot(profile: UserProfile): void {

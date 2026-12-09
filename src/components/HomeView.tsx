@@ -337,7 +337,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="aspect-square sm:aspect-[16/10] w-full rounded-[12px] sm:rounded-[13px] overflow-hidden bg-neutral-900">
               <img
                 src={HERO_ARTWORK}
-                alt="Epique Study geometric notebook, prism, and compass"
+                alt="Epique Study Studio geometric notebook, prism, and compass"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover rounded-[12px] sm:rounded-[13px]"
               />
@@ -462,7 +462,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-5">
             {filteredCourses.map((course, index) => {
               const imgSrc = course.coverImage || getSubjectArtwork(course.subject);
               const subCount = course.subtopics?.length ?? 0;
@@ -475,10 +475,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   initial={{ y: 8 }}
                   animate={{ y: 0 }}
                   transition={{ duration: 0.2, delay: Math.min(index * 0.02, 0.12) }}
-                  className="group relative rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.045)] hover:shadow-[0_10px_28px_rgba(0,0,0,0.08)] transition-all flex flex-col overflow-hidden"
+                  className="group relative rounded-[18px] sm:rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.045)] hover:shadow-[0_10px_28px_rgba(0,0,0,0.08)] transition-all flex flex-col overflow-hidden"
                 >
                   {/* Top Card Action Trigger (Edit / Custom Sort / Delete) */}
-                  <div className="absolute top-3.5 right-3.5 z-10 flex items-center gap-1">
+                  <div className="absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 z-10 flex items-center gap-1">
                     {sortBy === 'custom' && (
                       <div className="inline-flex items-center rounded-full bg-white/92 dark:bg-[#141416]/90 backdrop-blur-md shadow-xs p-0.5">
                         <button
@@ -488,9 +488,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             onReorderCourse(course.id, 'up');
                           }}
                           aria-label={`Move ${course.title} earlier`}
-                          className="w-6 h-6 rounded-full inline-flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200/60 dark:hover:bg-neutral-800"
+                          className="w-5 h-5 sm:w-6 sm:h-6 rounded-full inline-flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200/60 dark:hover:bg-neutral-800"
                         >
-                          <ArrowUp className="w-3 h-3" />
+                          <ArrowUp className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                         </button>
                         <button
                           type="button"
@@ -499,9 +499,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             onReorderCourse(course.id, 'down');
                           }}
                           aria-label={`Move ${course.title} later`}
-                          className="w-6 h-6 rounded-full inline-flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200/60 dark:hover:bg-neutral-800"
+                          className="w-5 h-5 sm:w-6 sm:h-6 rounded-full inline-flex items-center justify-center text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200/60 dark:hover:bg-neutral-800"
                         >
-                          <ArrowDown className="w-3 h-3" />
+                          <ArrowDown className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
                         </button>
                       </div>
                     )}
@@ -514,9 +514,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         setMenuCourseId((curr) => (curr === course.id ? null : course.id));
                       }}
                       aria-label={`Manage ${course.title}`}
-                      className="w-7 h-7 rounded-full bg-white/90 dark:bg-[#141416]/85 backdrop-blur-md text-neutral-700 dark:text-neutral-200 inline-flex items-center justify-center shadow-xs hover:opacity-90"
+                      className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-white/90 dark:bg-[#141416]/85 backdrop-blur-md text-neutral-700 dark:text-neutral-200 inline-flex items-center justify-center shadow-xs hover:opacity-90"
                     >
-                      <MoreHorizontal className="w-3.5 h-3.5" />
+                      <MoreHorizontal className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                     </button>
                   </div>
 
@@ -524,7 +524,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {isMenuOpen && (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute top-12 right-3.5 z-20 w-44 rounded-2xl bg-white dark:bg-[#1F1F26] shadow-xl p-1.5 text-xs space-y-0.5"
+                      className="absolute top-10 sm:top-12 right-2.5 sm:right-3.5 z-20 w-40 sm:w-44 rounded-2xl bg-white dark:bg-[#1F1F26] shadow-xl p-1.5 text-xs space-y-0.5"
                     >
                       <button
                         type="button"
@@ -585,20 +585,20 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     onClick={() => onSelectCourse(course.id)}
                     className="text-left flex-1 flex flex-col w-full"
                   >
-                    <div className="p-2 sm:p-2.5 pb-0">
-                      <div className="relative aspect-[4/3] w-full rounded-[18px] overflow-hidden bg-neutral-100 dark:bg-[#222227]">
+                    <div className="p-1.5 sm:p-2.5 pb-0">
+                      <div className="relative aspect-[16/10] sm:aspect-[4/3] w-full rounded-[12px] sm:rounded-[18px] overflow-hidden bg-neutral-100 dark:bg-[#222227]">
                         <img
                           src={imgSrc}
                           alt={`${course.title} cover illustration`}
                           referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover rounded-[18px] group-hover:scale-[1.04] transition-transform duration-300"
+                          className="w-full h-full object-cover rounded-[12px] sm:rounded-[18px] group-hover:scale-[1.04] transition-transform duration-300"
                         />
                       </div>
                     </div>
 
-                    <div className="p-3 sm:p-4 pt-2.5 flex-1 flex flex-col justify-between gap-2.5">
+                    <div className="p-2 sm:p-4 pt-1.5 sm:pt-2.5 flex-1 flex flex-col justify-between gap-1.5 sm:gap-2.5">
                       <div>
-                        <div className="flex items-center justify-between gap-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-neutral-500 dark:text-neutral-400">
                           <span className="font-semibold text-neutral-700 dark:text-neutral-300 truncate">
                             {course.subject}
                           </span>
@@ -608,7 +608,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               : formatRelativeDay(course.updatedAt)}
                           </span>
                         </div>
-                        <h3 className="mt-1 text-sm sm:text-base font-bold text-neutral-950 dark:text-white leading-snug line-clamp-2">
+                        <h3 className="mt-0.5 sm:mt-1 text-xs sm:text-base font-bold text-neutral-950 dark:text-white leading-snug line-clamp-2">
                           {course.title}
                         </h3>
                         <p className="mt-1 hidden sm:line-clamp-2 text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
@@ -616,23 +616,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         </p>
                       </div>
 
-                      <div className="pt-1 flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400 font-tabular">
+                      <div className="pt-0.5 sm:pt-1 flex items-center justify-between gap-1.5 sm:gap-2">
+                        <span className="inline-flex items-center gap-1 sm:gap-1.5 text-[10px] sm:text-[11px] font-medium text-neutral-500 dark:text-neutral-400 font-tabular truncate">
                           {subCount > 0 ? (
                             <>
-                              <Layers className="w-3.5 h-3.5 shrink-0" />
-                              <span>{subCount} subtopics</span>
+                              <Layers className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                              <span>{subCount} topics</span>
                             </>
                           ) : (
                             <>
-                              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                              <MessageSquare className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                               <span>{Math.max(1, course.messageCount)} notes</span>
                             </>
                           )}
                         </span>
 
-                        <span className="w-8 h-8 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                          <ArrowUpRight className="w-3.5 h-3.5" />
+                        <span className="w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          <ArrowUpRight className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                         </span>
                       </div>
                     </div>

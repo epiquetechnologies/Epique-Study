@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -18,15 +18,22 @@ import {
   Layers,
   Lightbulb,
   ListOrdered,
+  Minus,
   Play,
+  Plus,
   RotateCcw,
+  Send,
+  Sliders,
   Sparkles,
   Terminal,
+  Wand2,
   XCircle,
 } from 'lucide-react';
 import type {
   CodeRunnerWidget,
   CustomThemeWidget,
+  DynamicUiTrigger,
+  DynamicUiWidget,
   MultipleChoiceWidget,
   SelectBlankWidget,
   SortOrderWidget,
@@ -35,12 +42,23 @@ import type {
   WidgetThemeAccent,
 } from '../types/study';
 import { runStudyCode, type CodeRunResult } from '../utils/codeSandbox';
+import { formatStudyCode, renderHighlightedCode } from '../utils/codeSyntax';
 import { normalizeLatexDelimiters, stripLatexToReadableText } from '../utils/latexUtils';
+import { evaluateSafeCondition, evaluateSafeExpression } from '../utils/safeExpr';
+
+export interface DynamicUiCallbackPayload {
+  widgetId: string;
+  widgetTitle: string;
+  triggerId: string;
+  instruction: string;
+  state: Record<string, string | number | boolean>;
+}
 
 interface InteractiveStudyWidgetsProps {
   widgets: StudyWidget[];
   subject?: string;
   onWidgetSolved?: (widgetId: string) => void;
+  onDynamicUiEvent?: (payload: DynamicUiCallbackPayload) => void;
 }
 
 const ACCENT_THEMES: Record<
@@ -51,6 +69,7 @@ const ACCENT_THEMES: Record<
     softPanel: string;
     badgeCls: string;
     buttonCls: string;
+    barFillCls: string;
   }
 > = {
   emerald: {
@@ -59,6 +78,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-emerald-50/75 dark:bg-emerald-950/35',
     badgeCls: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200',
     buttonCls: 'bg-emerald-700 text-white dark:bg-emerald-400 dark:text-neutral-950',
+    barFillCls: 'bg-emerald-600 dark:bg-emerald-400',
   },
   cobalt: {
     cardRing: 'ring-1 ring-sky-500/20 dark:ring-sky-400/20',
@@ -66,6 +86,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-sky-50/75 dark:bg-sky-950/35',
     badgeCls: 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-200',
     buttonCls: 'bg-sky-700 text-white dark:bg-sky-400 dark:text-neutral-950',
+    barFillCls: 'bg-sky-600 dark:bg-sky-400',
   },
   amber: {
     cardRing: 'ring-1 ring-amber-500/25 dark:ring-amber-400/20',
@@ -73,6 +94,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-amber-50/75 dark:bg-amber-950/35',
     badgeCls: 'bg-amber-100 text-amber-950 dark:bg-amber-900/50 dark:text-amber-200',
     buttonCls: 'bg-amber-700 text-white dark:bg-amber-400 dark:text-neutral-950',
+    barFillCls: 'bg-amber-600 dark:bg-amber-400',
   },
   rose: {
     cardRing: 'ring-1 ring-rose-500/20 dark:ring-rose-400/20',
@@ -80,6 +102,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-rose-50/75 dark:bg-rose-950/35',
     badgeCls: 'bg-rose-100 text-rose-900 dark:bg-rose-900/50 dark:text-rose-200',
     buttonCls: 'bg-rose-700 text-white dark:bg-rose-400 dark:text-neutral-950',
+    barFillCls: 'bg-rose-600 dark:bg-rose-400',
   },
   violet: {
     cardRing: 'ring-1 ring-violet-500/20 dark:ring-violet-400/20',
@@ -87,6 +110,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-violet-50/75 dark:bg-violet-950/35',
     badgeCls: 'bg-violet-100 text-violet-900 dark:bg-violet-900/50 dark:text-violet-200',
     buttonCls: 'bg-violet-700 text-white dark:bg-violet-400 dark:text-neutral-950',
+    barFillCls: 'bg-violet-600 dark:bg-violet-400',
   },
   teal: {
     cardRing: 'ring-1 ring-teal-500/20 dark:ring-teal-400/20',
@@ -94,6 +118,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-teal-50/75 dark:bg-teal-950/35',
     badgeCls: 'bg-teal-100 text-teal-900 dark:bg-teal-900/50 dark:text-teal-200',
     buttonCls: 'bg-teal-700 text-white dark:bg-teal-400 dark:text-neutral-950',
+    barFillCls: 'bg-teal-600 dark:bg-teal-400',
   },
   slate: {
     cardRing: 'ring-1 ring-black/5 dark:ring-white/10',
@@ -101,6 +126,7 @@ const ACCENT_THEMES: Record<
     softPanel: 'bg-[#F6F6F8] dark:bg-[#202026]',
     badgeCls: 'bg-[#F4F4F6] text-neutral-700 dark:bg-[#222229] dark:text-neutral-300',
     buttonCls: 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]',
+    barFillCls: 'bg-neutral-900 dark:bg-white',
   },
 };
 
@@ -121,7 +147,6 @@ function resolveAccentTheme(accent?: WidgetThemeAccent, subject?: string) {
 export const InlineMathText: React.FC<{ text: string }> = ({ text }) => {
   const normalized = useMemo(() => normalizeLatexDelimiters(text), [text]);
 
-  // Fast path only when no Markdown or LaTeX tokens are present
   const needsRichParse = /[$\\*_`[\]]/.test(normalized);
   if (!needsRichParse) {
     return <>{normalized}</>;
@@ -549,7 +574,9 @@ const CodeRunnerCard: React.FC<{
   const [code, setCode] = useState(widget.code);
   const [result, setResult] = useState<CodeRunResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [formattedNotice, setFormattedNotice] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const preRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     setCode(widget.code);
@@ -564,6 +591,13 @@ const CodeRunnerCard: React.FC<{
     }
   };
 
+  const handleFormat = () => {
+    const clean = formatStudyCode(widget.language, code);
+    setCode(clean);
+    setFormattedNotice(true);
+    window.setTimeout(() => setFormattedNotice(false), 1200);
+  };
+
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
@@ -574,7 +608,15 @@ const CodeRunnerCard: React.FC<{
     }
   };
 
+  const handleScrollSync = (e: React.UIEvent<HTMLTextAreaElement>) => {
+    if (preRef.current) {
+      preRef.current.scrollLeft = e.currentTarget.scrollLeft;
+      preRef.current.scrollTop = e.currentTarget.scrollTop;
+    }
+  };
+
   const lineCount = Math.max(4, code.split('\n').length);
+  const rows = Math.min(15, lineCount);
 
   return (
     <div
@@ -593,24 +635,35 @@ const CodeRunnerCard: React.FC<{
         </span>
       </div>
 
-      {/* Dark Code Editor with hidden mobile scrollbar */}
+      {/* Syntax-Highlighted Dark Code Editor Overlay */}
       <div className="rounded-2xl bg-[#111216] text-neutral-100 p-3 flex gap-2.5 overflow-hidden">
         <div
           aria-hidden="true"
-          className="select-none text-right font-code-mono text-[11px] leading-[1.6] text-neutral-500 pt-0.5 shrink-0"
+          className="select-none text-right font-code-mono text-[11px] leading-[1.6] text-neutral-500 shrink-0"
         >
           {Array.from({ length: lineCount }).map((_, idx) => (
             <div key={idx}>{idx + 1}</div>
           ))}
         </div>
-        <textarea
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          spellCheck={false}
-          aria-label={`${widget.language} code editor for ${widget.title}`}
-          rows={Math.min(14, lineCount)}
-          className="flex-1 min-w-0 bg-transparent font-code-mono text-[12px] leading-[1.6] text-neutral-100 focus:outline-none resize-none no-scrollbar overflow-x-auto"
-        />
+        <div className="relative flex-1 min-w-0">
+          <pre
+            ref={preRef}
+            aria-hidden="true"
+            className="pointer-events-none m-0 p-0 font-code-mono text-[12px] leading-[1.6] whitespace-pre overflow-hidden"
+          >
+            {renderHighlightedCode(code, widget.language)}
+          </pre>
+          <textarea
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            onScroll={handleScrollSync}
+            spellCheck={false}
+            wrap="off"
+            aria-label={`${widget.language} code editor for ${widget.title}`}
+            rows={rows}
+            className="absolute inset-0 w-full h-full bg-transparent font-code-mono text-[12px] leading-[1.6] text-transparent caret-white selection:bg-sky-500/30 focus:outline-none resize-none no-scrollbar overflow-x-auto whitespace-pre"
+          />
+        </div>
       </div>
 
       {/* Action Strip */}
@@ -623,6 +676,15 @@ const CodeRunnerCard: React.FC<{
           >
             <Play className="w-3 h-3 fill-current" />
             Run Code
+          </button>
+
+          <button
+            type="button"
+            onClick={handleFormat}
+            className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-3 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-300 hover:opacity-85"
+          >
+            <Wand2 className="w-3 h-3" />
+            {formattedNotice ? 'Formatted' : 'Format'}
           </button>
 
           <button
@@ -871,10 +933,385 @@ const CustomThemeWidgetCard: React.FC<{
   );
 };
 
+const DynamicUiCard: React.FC<{
+  widget: DynamicUiWidget;
+  subject?: string;
+  onSolved?: (id: string) => void;
+  onDynamicUiEvent?: (payload: DynamicUiCallbackPayload) => void;
+}> = ({ widget, subject, onSolved, onDynamicUiEvent }) => {
+  const theme = resolveAccentTheme(widget.accent, subject);
+  const [state, setState] = useState<Record<string, string | number | boolean>>(
+    () => widget.initialState || {},
+  );
+  const [activeTriggerNotice, setActiveTriggerNotice] = useState<DynamicUiTrigger | null>(null);
+  const firedThresholdRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setState(widget.initialState || {});
+    firedThresholdRef.current.clear();
+    setActiveTriggerNotice(null);
+  }, [widget.id, widget.initialState]);
+
+  const dispatchTrigger = (trigger: DynamicUiTrigger, nextState: Record<string, string | number | boolean>) => {
+    const keys =
+      trigger.sendDataKeys && trigger.sendDataKeys.length > 0
+        ? trigger.sendDataKeys
+        : Object.keys(nextState);
+    const snapshot: Record<string, string | number | boolean> = {};
+    for (const k of keys) {
+      if (k in nextState) snapshot[k] = nextState[k];
+    }
+    setActiveTriggerNotice(trigger);
+    onSolved?.(widget.id);
+
+    if ((trigger.on === 'click' || trigger.autoSendToAi) && onDynamicUiEvent) {
+      onDynamicUiEvent({
+        widgetId: widget.id,
+        widgetTitle: widget.title,
+        triggerId: trigger.id,
+        instruction: trigger.instruction,
+        state: snapshot,
+      });
+    }
+  };
+
+  const handleStateUpdate = (key: string, val: string | number | boolean) => {
+    const nextState = { ...state, [key]: val };
+    setState(nextState);
+    onSolved?.(widget.id);
+
+    const triggers = widget.triggers || [];
+    for (const tr of triggers) {
+      if (tr.on === 'threshold') {
+        const matchesNow = evaluateSafeCondition(tr.conditionExpr, nextState);
+        if (matchesNow && !firedThresholdRef.current.has(tr.id)) {
+          firedThresholdRef.current.add(tr.id);
+          dispatchTrigger(tr, nextState);
+        } else if (!matchesNow && firedThresholdRef.current.has(tr.id)) {
+          firedThresholdRef.current.delete(tr.id);
+        }
+      } else if (tr.on === 'change' && tr.targetIdOrKey === key) {
+        if (evaluateSafeCondition(tr.conditionExpr, nextState)) {
+          dispatchTrigger(tr, nextState);
+        }
+      }
+    }
+  };
+
+  const handleButtonClick = (elementId: string, label: string) => {
+    const triggers = widget.triggers || [];
+    const matched = triggers.find(
+      (t) =>
+        t.on === 'click' &&
+        t.targetIdOrKey === elementId &&
+        evaluateSafeCondition(t.conditionExpr, state),
+    );
+    if (matched) {
+      dispatchTrigger(matched, state);
+      return;
+    }
+    if (onDynamicUiEvent) {
+      onDynamicUiEvent({
+        widgetId: widget.id,
+        widgetTitle: widget.title,
+        triggerId: elementId,
+        instruction: `Student clicked "${label}" in interactive lab "${widget.title}". Analyze the live values and guide the next step.`,
+        state,
+      });
+    }
+  };
+
+  return (
+    <div
+      data-testid="dynamic-ui-widget"
+      className={`rounded-[18px] bg-white dark:bg-[#16161A] p-3.5 shadow-[0_1px_12px_rgba(0,0,0,0.05)] space-y-3 ${theme.cardRing}`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${theme.headerTint}`}>
+          <Sliders className="w-3.5 h-3.5 shrink-0" />
+          <InlineMathText text={widget.title} />
+        </span>
+        {widget.badge && (
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold shrink-0 ${theme.badgeCls}`}>
+            {widget.badge}
+          </span>
+        )}
+      </div>
+
+      {widget.subtitle && (
+        <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
+          <InlineMathText text={widget.subtitle} />
+        </p>
+      )}
+
+      <div className="space-y-2.5">
+        {widget.elements.map((el) => {
+          const key = el.stateKey || el.id;
+          const rawVal = state[key];
+
+          if (el.type === 'slider') {
+            const min = el.min ?? 0;
+            const max = el.max ?? 100;
+            const step = el.step ?? 1;
+            const numVal = typeof rawVal === 'number' ? rawVal : Number(rawVal ?? min) || min;
+            return (
+              <div key={el.id} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <label htmlFor={`${widget.id}-${el.id}`} className="font-semibold text-neutral-800 dark:text-neutral-200">
+                    <InlineMathText text={el.label} />
+                  </label>
+                  <span className="font-digits font-bold text-neutral-950 dark:text-white">
+                    {numVal}
+                    {el.unit ? ` ${el.unit}` : ''}
+                  </span>
+                </div>
+                <input
+                  id={`${widget.id}-${el.id}`}
+                  type="range"
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={numVal}
+                  onChange={(e) => handleStateUpdate(key, parseFloat(e.target.value))}
+                  className="w-full accent-neutral-950 dark:accent-white"
+                />
+              </div>
+            );
+          }
+
+          if (el.type === 'stepper') {
+            const min = el.min ?? -1000;
+            const max = el.max ?? 1000;
+            const step = el.step ?? 1;
+            const numVal = typeof rawVal === 'number' ? rawVal : Number(rawVal ?? 0) || 0;
+            return (
+              <div
+                key={el.id}
+                className="flex items-center justify-between gap-2 rounded-xl bg-[#F4F4F6] dark:bg-[#222229] px-3 py-2"
+              >
+                <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                  <InlineMathText text={el.label} />
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleStateUpdate(key, Math.max(min, +(numVal - step).toFixed(3)))}
+                    aria-label={`Decrease ${el.label}`}
+                    className="w-7 h-7 rounded-full bg-white dark:bg-[#16161A] inline-flex items-center justify-center shadow-xs"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <span className="min-w-[44px] text-center text-xs font-digits font-bold text-neutral-950 dark:text-white">
+                    {numVal}
+                    {el.unit ? ` ${el.unit}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleStateUpdate(key, Math.min(max, +(numVal + step).toFixed(3)))}
+                    aria-label={`Increase ${el.label}`}
+                    className="w-7 h-7 rounded-full bg-white dark:bg-[#16161A] inline-flex items-center justify-center shadow-xs"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          }
+
+          if (el.type === 'toggle') {
+            const active = Boolean(rawVal);
+            return (
+              <div
+                key={el.id}
+                className="flex items-center justify-between gap-3 rounded-xl bg-[#F4F4F6] dark:bg-[#222229] px-3 py-2"
+              >
+                <span className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                  <InlineMathText text={el.label} />
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={active}
+                  onClick={() => handleStateUpdate(key, !active)}
+                  className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                    active ? 'bg-[#141416] dark:bg-white' : 'bg-neutral-300 dark:bg-neutral-700'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full transition-transform ${
+                      active
+                        ? 'translate-x-4 bg-white dark:bg-[#0B0B0D]'
+                        : 'translate-x-0 bg-white dark:bg-neutral-300'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          }
+
+          if (el.type === 'input') {
+            return (
+              <div key={el.id} className="space-y-1">
+                <label className="block text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                  <InlineMathText text={el.label} />
+                </label>
+                <input
+                  type="text"
+                  value={String(rawVal ?? '')}
+                  placeholder={el.placeholder || 'Enter value...'}
+                  onChange={(e) => handleStateUpdate(key, e.target.value)}
+                  className="w-full rounded-xl bg-[#F4F4F6] dark:bg-[#222229] px-3 py-1.5 text-xs text-neutral-950 dark:text-white focus:outline-none focus:ring-1 focus:ring-neutral-950 dark:focus:ring-white"
+                />
+              </div>
+            );
+          }
+
+          if (el.type === 'select' && Array.isArray(el.options)) {
+            return (
+              <div key={el.id} className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
+                  <InlineMathText text={el.label} />
+                </label>
+                <select
+                  value={String(rawVal ?? el.options[0] ?? '')}
+                  onChange={(e) => handleStateUpdate(key, e.target.value)}
+                  className="rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-3 py-1.5 text-xs font-semibold text-neutral-950 dark:text-white focus:outline-none"
+                >
+                  {el.options.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          }
+
+          if (el.type === 'meter') {
+            const computed = el.valueExpr
+              ? evaluateSafeExpression(el.valueExpr, state)
+              : Number(rawVal ?? 0) || 0;
+            const min = el.min ?? 0;
+            const max = el.max ?? 100;
+            const pct = Math.max(0, Math.min(100, ((computed - min) / Math.max(1e-6, max - min)) * 100));
+            return (
+              <div key={el.id} className={`rounded-2xl p-3 space-y-1.5 ${theme.softPanel}`}>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-neutral-700 dark:text-neutral-200">
+                    <InlineMathText text={el.label} />
+                  </span>
+                  <span className="font-digits font-bold text-neutral-950 dark:text-white">
+                    {computed}
+                    {el.unit ? ` ${el.unit}` : ''}
+                  </span>
+                </div>
+                <div className="h-2 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${theme.barFillCls}`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          }
+
+          if (el.type === 'stat') {
+            const computed = el.valueExpr
+              ? evaluateSafeExpression(el.valueExpr, state)
+              : rawVal ?? 0;
+            return (
+              <div
+                key={el.id}
+                className={`rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 ${theme.softPanel}`}
+              >
+                <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  <InlineMathText text={el.label} />
+                </span>
+                <span className="text-sm font-bold font-digits text-neutral-950 dark:text-white">
+                  {String(computed)}
+                  {el.unit ? ` ${el.unit}` : ''}
+                </span>
+              </div>
+            );
+          }
+
+          if (el.type === 'callout') {
+            const visible = el.valueExpr ? evaluateSafeCondition(el.valueExpr, state) : true;
+            if (!visible) return null;
+            return (
+              <div
+                key={el.id}
+                className={`rounded-2xl px-3 py-2 text-xs leading-relaxed ${theme.softPanel}`}
+              >
+                <p className={`font-bold ${theme.headerTint}`}>
+                  <InlineMathText text={el.label} />
+                </p>
+                {el.description && (
+                  <p className="text-neutral-700 dark:text-neutral-200 mt-0.5">
+                    <InlineMathText text={el.description} />
+                  </p>
+                )}
+              </div>
+            );
+          }
+
+          if (el.type === 'button') {
+            return (
+              <button
+                key={el.id}
+                type="button"
+                onClick={() => handleButtonClick(el.id, el.label)}
+                className={`w-full inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90 ${theme.buttonCls}`}
+              >
+                <Send className="w-3 h-3" />
+                <InlineMathText text={el.label} />
+              </button>
+            );
+          }
+
+          return null;
+        })}
+      </div>
+
+      {activeTriggerNotice && (
+        <div className="rounded-xl bg-[#F4F4F6] dark:bg-[#222229] px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-neutral-700 dark:text-neutral-200 font-medium truncate">
+            {activeTriggerNotice.instruction}
+          </span>
+          {!activeTriggerNotice.autoSendToAi && onDynamicUiEvent && (
+            <button
+              type="button"
+              onClick={() =>
+                onDynamicUiEvent({
+                  widgetId: widget.id,
+                  widgetTitle: widget.title,
+                  triggerId: activeTriggerNotice.id,
+                  instruction: activeTriggerNotice.instruction,
+                  state,
+                })
+              }
+              className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 py-1 text-[10px] font-semibold shrink-0"
+            >
+              Ask Tutor
+            </button>
+          )}
+        </div>
+      )}
+
+      {widget.takeaway && (
+        <p className="text-[11px] font-medium text-neutral-600 dark:text-neutral-300 px-1 pt-0.5">
+          <InlineMathText text={widget.takeaway} />
+        </p>
+      )}
+    </div>
+  );
+};
+
 export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = ({
   widgets,
   subject,
   onWidgetSolved,
+  onDynamicUiEvent,
 }) => {
   if (!widgets || widgets.length === 0) return null;
 
@@ -882,6 +1319,17 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
     <div className="mt-3 space-y-2.5">
       {widgets.map((widget) => {
         const accentCls = resolveAccentTheme(widget.accent, subject);
+        if (widget.kind === 'dynamic_ui') {
+          return (
+            <DynamicUiCard
+              key={widget.id}
+              widget={widget}
+              subject={subject}
+              onSolved={onWidgetSolved}
+              onDynamicUiEvent={onDynamicUiEvent}
+            />
+          );
+        }
         if (widget.kind === 'custom_widget') {
           return (
             <CustomThemeWidgetCard
