@@ -82,10 +82,21 @@ export interface ChatAttachment {
   textExcerpt?: string;
 }
 
+export type WidgetThemeAccent =
+  | 'emerald'
+  | 'cobalt'
+  | 'amber'
+  | 'rose'
+  | 'violet'
+  | 'teal'
+  | 'slate';
+
 export interface MultipleChoiceWidget {
   id: string;
   kind: 'multiple_choice';
   title?: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
   question: string;
   options: string[];
   correctIndex: number;
@@ -96,6 +107,8 @@ export interface SelectBlankWidget {
   id: string;
   kind: 'select_blank';
   title?: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
   promptParts: string[];
   blanks: Array<{
     options: string[];
@@ -108,6 +121,8 @@ export interface SortOrderWidget {
   id: string;
   kind: 'sort_order';
   title?: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
   instruction: string;
   correctItems: string[];
   explanation: string;
@@ -117,6 +132,8 @@ export interface StructuredBreakdownWidget {
   id: string;
   kind: 'structured_breakdown';
   title: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
   markTotal?: number;
   steps: Array<{
     label: string;
@@ -129,11 +146,30 @@ export interface CodeRunnerWidget {
   id: string;
   kind: 'code_runner';
   title: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
   language: 'python' | 'javascript' | 'pseudocode' | 'sql' | 'html';
   code: string;
   expectedOutput?: string;
   explanation?: string;
   hint?: string;
+}
+
+export interface CustomThemeWidget {
+  id: string;
+  kind: 'custom_widget';
+  mode: 'cards' | 'compare' | 'timeline' | 'scenario';
+  title: string;
+  subtitle?: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
+  items: Array<{
+    label: string;
+    detail: string;
+    formula?: string;
+    example?: string;
+  }>;
+  takeaway?: string;
 }
 
 export interface EducationalResource {
@@ -150,7 +186,8 @@ export type StudyWidget =
   | SelectBlankWidget
   | SortOrderWidget
   | StructuredBreakdownWidget
-  | CodeRunnerWidget;
+  | CodeRunnerWidget
+  | CustomThemeWidget;
 
 export interface TextbookSubtopic {
   id: string;
@@ -251,6 +288,8 @@ export interface TrajectoryPoint {
   baselineScore: number;
 }
 
+export type AiReliabilityMode = 'adaptive' | 'high_stability' | 'ultra_fast';
+
 export interface AppSettings {
   theme: ThemeMode;
   syllabus: SyllabusBoard;
@@ -262,4 +301,7 @@ export interface AppSettings {
   ttsProvider: TtsProvider;
   ttsVoice: string;
   courseSortBy: CourseSortOption;
+  aiReliabilityMode?: AiReliabilityMode;
+  toneRatio?: number;
 }
+

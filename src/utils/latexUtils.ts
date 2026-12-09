@@ -11,11 +11,40 @@ export function normalizeLatexDelimiters(input: string): string {
   return segments
     .map((seg, idx) => {
       if (idx % 2 === 1) return seg;
-      return seg
-        // Convert \[ ... \] to $$ ... $$
-        .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => `\n$$\n${inner.trim()}\n$$\n`)
-        // Convert \( ... \) to $...$
+
+      // 1. Convert \[ ... \] to padded display blocks and \( ... \) to trimmed inline math
+      let out = seg
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => `\n\n$$\n${inner.trim()}\n$$\n\n`)
         .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner: string) => `$${inner.trim()}$`);
+
+      // 2. Ensure $$ ... $$ display blocks sit on clean paragraphs so they never cluster mid-line
+      out = out.replace(/\$\$([\s\S]*?)\$\$/g, (_m, inner: string) => `\n\n$$\n${inner.trim()}\n$$\n\n`);
+
+      // 3. Protect display $$ blocks while normalizing accidental leading/trailing spaces inside $ ... $
+      const displayPlaceholders: string[] = [];
+      out = out.replace(/\$\$\n[\s\S]*?\n\$\$/g, (block) => {
+        const token = `__EPIQUE_DISP_MATH_${displayPlaceholders.length}__`;
+        displayPlaceholders.push(block);
+        return token;
+      });
+
+      // Tighten "$ x + y $" -> "$x + y$" for genuine math expressions (skip currency like "$5 or $10")
+      out = out.replace(/(^|[^\\])\$([^$\n]+?)\$(?!\d)/g, (full, prefix: string, inner: string) => {
+        const trimmed = inner.trim();
+        if (!trimmed || trimmed === inner) return full;
+        const looksLikeCurrencyOrProse = /^\d[\d,]*(?:\.\d+)?(?:\s+[a-zA-Z]+)*$/i.test(trimmed);
+        if (looksLikeCurrencyOrProse && !/[\\^_=+*/{}()]/.test(trimmed)) {
+          return full;
+        }
+        return `${prefix}$${trimmed}$`;
+      });
+
+      // Restore display blocks and collapse excessive blank lines
+      out = out.replace(/__EPIQUE_DISP_MATH_(\d+)__/g, (_m, i: string) => {
+        return displayPlaceholders[Number(i)] ?? '';
+      });
+
+      return out.replace(/\n{3,}/g, '\n\n').trim();
     })
     .join('');
 }
@@ -130,9 +159,9 @@ export function stripLatexToReadableText(raw: string): string {
       .replace(/\\(?:text|mathrm|mathbf|mathit|mathbb|operatorname)\{([^{}]+)\}/g, '$1');
   }
 
-  // Common LaTeX commands -> WinAnsi-safe readable tokens
+  // Common LaTeX commands -> WinAnsi-safe readable tokens (preserving brackets cleanly)
   out = out
-    .replace(/\\left|\\right/g, '')
+    .replace(/\\(?:left|right|[Bb]igg?[lr]?)/g, '')
     .replace(/\\pm/g, '+/-')
     .replace(/\\mp/g, '-/+')
     .replace(/\\times/g, ' x ')
@@ -172,14 +201,14 @@ export function stripLatexToReadableText(raw: string): string {
     .replace(/\\[a-zA-Z]+/g, '')
     .replace(/[{}]/g, '');
 
-  // Markdown formatting cleanup
+  // Markdown formatting cleanup (only strip link brackets for genuine URLs)
   out = out
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/^\s*[-*]\s+/gm, '* ')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1 ($2)');
 
   // Transliterate WinAnsi-incompatible Unicode math glyphs
   for (const [pattern, replacement] of UNICODE_TO_WINANSI) {

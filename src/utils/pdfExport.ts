@@ -57,6 +57,17 @@ function formatWidgetSummaryForPdf(msg: StudyMessage): string[] {
       if (w.expectedOutput) {
         lines.push(`Output: ${stripLatexToReadableText(w.expectedOutput)}`);
       }
+    } else if (w.kind === 'custom_widget') {
+      lines.push(`[Study Card - ${w.mode.toUpperCase()}] ${stripLatexToReadableText(w.title)}`);
+      for (const item of w.items) {
+        lines.push(`   • ${stripLatexToReadableText(item.label)}: ${stripLatexToReadableText(item.detail)}`);
+        if (item.formula) {
+          lines.push(`     Formula: ${stripLatexToReadableText(item.formula)}`);
+        }
+      }
+      if (w.takeaway) {
+        lines.push(`   Key Takeaway: ${stripLatexToReadableText(w.takeaway)}`);
+      }
     }
   }
   return lines;

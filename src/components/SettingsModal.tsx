@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Moon, Sun, Volume2, X } from 'lucide-react';
-import type { AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
+import { Cpu, Moon, ShieldCheck, Sun, Volume2, X, Zap } from 'lucide-react';
+import type { AiReliabilityMode, AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
@@ -8,6 +8,21 @@ interface SettingsModalProps {
   onClose: () => void;
   settings: AppSettings;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+}
+
+interface AiStatusData {
+  hasPrimaryGeminiKey: boolean;
+  hasFallbackGeminiKey: boolean;
+  hasGroqBackup: boolean;
+  hasOpenRouterBackup: boolean;
+  curatedSyllabusRescueReady: boolean;
+  models: Array<{
+    id: string;
+    tier: string;
+    status: 'ready' | 'cooldown';
+    cooldownRemainingMs: number;
+    recentSpikes: number;
+  }>;
 }
 
 const SYLLABUS_OPTIONS: SyllabusBoard[] = ['ZIMSEC', 'Cambridge IGCSE', 'IB Diploma', 'General'];
@@ -29,6 +44,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [browserVoices, setBrowserVoices] = useState<string[]>([]);
   const [hasElevenLabs, setHasElevenLabs] = useState(false);
   const [testingVoice, setTestingVoice] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AiStatusData | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +54,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         if (data && typeof data.elevenlabs === 'boolean') {
           setHasElevenLabs(data.elevenlabs);
         }
+      })
+      .catch(() => {});
+
+    fetch('/api/ai/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: AiStatusData | null) => {
+        if (data) setAiStatus(data);
       })
       .catch(() => {});
 
@@ -177,6 +200,103 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Moon className="w-3.5 h-3.5" />
               Obsidian Dark
             </button>
+          </div>
+        </div>
+
+        {/* Friendly vs Formal Academic Language Ratio Slider */}
+        <div className="space-y-2 rounded-2xl bg-[#F8F8FA] dark:bg-[#1E1E24] p-3.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label
+              htmlFor="tone-ratio-slider"
+              className="font-semibold text-neutral-950 dark:text-white"
+            >
+              Explanation Style
+            </label>
+            <span className="font-tabular font-semibold text-neutral-600 dark:text-neutral-300">
+              {(settings.toneRatio ?? 35) <= 30
+                ? 'Simple & Friendly'
+                : (settings.toneRatio ?? 35) <= 65
+                  ? 'Clear & Balanced'
+                  : 'Formal Academic'}
+            </span>
+          </div>
+          <input
+            id="tone-ratio-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            value={settings.toneRatio ?? 35}
+            onChange={(e) => onUpdateSettings({ toneRatio: parseInt(e.target.value, 10) })}
+            className="w-full accent-neutral-950 dark:accent-white"
+          />
+          <div className="flex items-center justify-between text-[10px] text-neutral-500 dark:text-neutral-400">
+            <span>Everyday friendly (0%)</span>
+            <span>Balanced ({settings.toneRatio ?? 35}%)</span>
+            <span>Formal exam (100%)</span>
+          </div>
+        </div>
+
+        {/* AI Reliability & Spike Protection */}
+        <div className="space-y-3 rounded-2xl bg-[#F8F8FA] dark:bg-[#1E1E24] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-xs font-semibold text-neutral-950 dark:text-white">
+                AI Reliability & Spike Protection
+              </span>
+            </div>
+            <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200/50 dark:border-emerald-800/40">
+              {aiStatus?.hasFallbackGeminiKey ? 'Dual Keys Active' : 'Spike Guard On'}
+            </span>
+          </div>
+
+          <div>
+            <label
+              htmlFor="settings-ai-mode"
+              className="block text-[11px] text-neutral-500 dark:text-neutral-400 mb-1"
+            >
+              Model Selection Strategy
+            </label>
+            <select
+              id="settings-ai-mode"
+              value={settings.aiReliabilityMode || 'adaptive'}
+              onChange={(e) =>
+                onUpdateSettings({ aiReliabilityMode: e.target.value as AiReliabilityMode })
+              }
+              className="w-full rounded-xl bg-white dark:bg-[#26262E] px-3 py-2 text-xs font-semibold text-neutral-950 dark:text-white focus:outline-none"
+            >
+              <option value="adaptive">
+                Adaptive Multi-Model (Least Spikes — Auto Failover)
+              </option>
+              <option value="high_stability">
+                High Stability (gemini-3.5-flash / 3.6-flash priority)
+              </option>
+              <option value="ultra_fast">
+                Ultra-Fast (gemini-3.5-flash-lite priority)
+              </option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 pt-1 text-[10px]">
+            <div className="p-2 rounded-xl bg-white dark:bg-[#26262E] border border-neutral-100 dark:border-white/5 space-y-0.5">
+              <p className="font-semibold text-neutral-900 dark:text-white flex items-center gap-1">
+                <Cpu className="w-3 h-3 text-sky-500" /> Gemini Models
+              </p>
+              <p className="text-neutral-500 dark:text-neutral-400">
+                3.5-Flash, 3.5-Lite, 3.6-Flash
+              </p>
+            </div>
+            <div className="p-2 rounded-xl bg-white dark:bg-[#26262E] border border-neutral-100 dark:border-white/5 space-y-0.5">
+              <p className="font-semibold text-neutral-900 dark:text-white flex items-center gap-1">
+                <Zap className="w-3 h-3 text-amber-500" /> Backup Ready
+              </p>
+              <p className="text-neutral-500 dark:text-neutral-400">
+                {aiStatus?.hasGroqBackup
+                  ? 'Groq Llama 3.3 Active'
+                  : 'Syllabus Auto-Rescue'}
+              </p>
+            </div>
           </div>
         </div>
 

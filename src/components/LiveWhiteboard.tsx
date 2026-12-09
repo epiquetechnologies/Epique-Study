@@ -26,6 +26,7 @@ import type { DiagramSpec, DiagramStep, ThemeMode } from '../types/study';
 import {
   DIAGRAM_VIEWBOX_HEIGHT,
   DIAGRAM_VIEWBOX_WIDTH,
+  normalizeDiagramSpec,
   PRESET_DIAGRAMS,
 } from '../utils/diagramEngine';
 
@@ -80,6 +81,214 @@ function smoothCurvePath(points: { x: number; y: number }[]): string {
   return d;
 }
 
+export const DiagramPreviewSvg: React.FC<{
+  diagram: DiagramSpec;
+  theme: ThemeMode;
+  className?: string;
+}> = ({ diagram, theme, className = 'w-full h-auto block' }) => {
+  const safeDiagram = React.useMemo(() => normalizeDiagramSpec(diagram) ?? diagram, [diagram]);
+  const previewId = React.useId().replace(/:/g, '');
+  const defaultStroke = theme === 'dark' ? '#F5F5F5' : '#171717';
+  const labelHalo = theme === 'dark' ? '#121215' : '#FFFFFF';
+
+  return (
+    <svg
+      viewBox={`0 0 ${DIAGRAM_VIEWBOX_WIDTH} ${DIAGRAM_VIEWBOX_HEIGHT}`}
+      preserveAspectRatio="xMidYMid meet"
+      className={className}
+      aria-label={`Whiteboard diagram preview: ${safeDiagram.title}`}
+    >
+      {safeDiagram.steps.map((step, idx) => {
+        const stroke =
+          step.color === '#171717' && theme === 'dark'
+            ? '#F5F5F5'
+            : step.color || defaultStroke;
+        const width = step.strokeWidth ?? 2.5;
+        const dash = step.dashed ? '6 5' : undefined;
+        const textProps = {
+          fill: stroke,
+          fontSize: 13,
+          fontWeight: 600,
+          stroke: labelHalo,
+          strokeWidth: 4,
+          paintOrder: 'stroke' as const,
+          strokeLinejoin: 'round' as const,
+        };
+        const key = `${step.id || idx}-${idx}`;
+
+        if (
+          step.kind === 'line' &&
+          step.x1 !== undefined &&
+          step.y1 !== undefined &&
+          step.x2 !== undefined &&
+          step.y2 !== undefined
+        ) {
+          return (
+            <g key={key}>
+              <line
+                x1={step.x1}
+                y1={step.y1}
+                x2={step.x2}
+                y2={step.y2}
+                stroke={stroke}
+                strokeWidth={width}
+                strokeDasharray={dash}
+                strokeLinecap="round"
+              />
+              {step.label && (
+                <text x={(step.x1 + step.x2) / 2 + 8} y={(step.y1 + step.y2) / 2 + 12} {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (
+          step.kind === 'arrow' &&
+          step.x1 !== undefined &&
+          step.y1 !== undefined &&
+          step.x2 !== undefined &&
+          step.y2 !== undefined
+        ) {
+          const markerId = `${previewId}-arr-${idx}`;
+          return (
+            <g key={key}>
+              <defs>
+                <marker id={markerId} markerWidth="10" markerHeight="10" refX="8" refY="3.5" orient="auto">
+                  <polygon points="0 0, 9 3.5, 0 7" fill={stroke} />
+                </marker>
+              </defs>
+              <line
+                x1={step.x1}
+                y1={step.y1}
+                x2={step.x2}
+                y2={step.y2}
+                stroke={stroke}
+                strokeWidth={width}
+                strokeDasharray={dash}
+                strokeLinecap="round"
+                markerEnd={`url(#${markerId})`}
+              />
+              {step.label && (
+                <text x={(step.x1 + step.x2) / 2 + 6} y={(step.y1 + step.y2) / 2 - 10} {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'circle' && step.cx !== undefined && step.cy !== undefined && step.r !== undefined) {
+          return (
+            <g key={key}>
+              <circle cx={step.cx} cy={step.cy} r={step.r} stroke={stroke} strokeWidth={width} fill={step.fill || 'none'} />
+              {step.label && (
+                <text x={step.cx} y={step.cy + 4} textAnchor="middle" fontSize={12.5} fontWeight={700} fill={step.fill === '#171717' ? '#FFFFFF' : stroke}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'rect' && step.x1 !== undefined && step.y1 !== undefined && step.w !== undefined && step.h !== undefined) {
+          return (
+            <g key={key}>
+              <rect x={step.x1} y={step.y1} width={step.w} height={step.h} rx={6} stroke={stroke} strokeWidth={width} fill={step.fill || 'none'} />
+              {step.label && (
+                <text x={step.x1 + 10} y={step.y1 + 20} {...textProps} fontSize={12}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'arc' && step.cx !== undefined && step.cy !== undefined && step.r !== undefined) {
+          const d = describeArcPath(step.cx, step.cy, step.r, step.startAngle ?? 0, step.endAngle ?? 90);
+          return (
+            <g key={key}>
+              <path d={d} stroke={stroke} strokeWidth={width} fill="none" strokeLinecap="round" />
+              {step.label && (
+                <text x={step.cx + step.r * 0.7} y={step.cy - 10} {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'curve' && step.points && step.points.length >= 2) {
+          const last = step.points[step.points.length - 1];
+          return (
+            <g key={key}>
+              <path d={smoothCurvePath(step.points)} stroke={stroke} strokeWidth={width} strokeDasharray={dash} fill="none" strokeLinecap="round" />
+              {step.label && (
+                <text x={last.x - 42} y={last.y - 12} {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'polygon' && step.points && step.points.length >= 3) {
+          const pts = step.points.map((p) => `${p.x},${p.y}`).join(' ');
+          const cx = step.points.reduce((a, p) => a + p.x, 0) / step.points.length;
+          const cy = step.points.reduce((a, p) => a + p.y, 0) / step.points.length;
+          return (
+            <g key={key}>
+              <polygon points={pts} stroke={stroke} strokeWidth={width} fill={step.fill || 'rgba(37, 99, 235, 0.08)'} strokeLinejoin="round" />
+              {step.label && (
+                <text x={cx} y={cy} textAnchor="middle" {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'ellipse' && step.cx !== undefined && step.cy !== undefined && step.rx !== undefined && step.ry !== undefined) {
+          return (
+            <g key={key}>
+              <ellipse
+                cx={step.cx}
+                cy={step.cy}
+                rx={step.rx}
+                ry={step.ry}
+                transform={step.rotation ? `rotate(${step.rotation} ${step.cx} ${step.cy})` : undefined}
+                stroke={stroke}
+                strokeWidth={width}
+                strokeDasharray={dash}
+                fill={step.fill || 'none'}
+              />
+              {step.label && (
+                <text x={step.cx} y={step.cy + 4} textAnchor="middle" {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'path' && step.d) {
+          return (
+            <g key={key}>
+              <path d={step.d} stroke={stroke} strokeWidth={width} strokeDasharray={dash} fill={step.fill || 'none'} strokeLinecap="round" strokeLinejoin="round" />
+              {step.label && step.x1 !== undefined && step.y1 !== undefined && (
+                <text x={step.x1} y={step.y1} {...textProps}>
+                  {step.label}
+                </text>
+              )}
+            </g>
+          );
+        }
+        if (step.kind === 'text' && step.x1 !== undefined && step.y1 !== undefined && step.label) {
+          return (
+            <text key={key} x={step.x1} y={step.y1} {...textProps} fontSize={13.5}>
+              {step.label}
+            </text>
+          );
+        }
+        return null;
+      })}
+    </svg>
+  );
+};
+
 export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   diagram,
   courseId,
@@ -114,7 +323,11 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   const shapeStartRef = useRef<{ x: number; y: number } | null>(null);
   const snapshotBeforeShapeRef = useRef<ImageData | null>(null);
 
-  const activeDiagram = diagram ?? localStencil;
+  const safePropDiagram = React.useMemo(
+    () => (diagram ? normalizeDiagramSpec(diagram) ?? diagram : null),
+    [diagram],
+  );
+  const activeDiagram = safePropDiagram ?? localStencil;
   const totalSteps = activeDiagram?.steps.length ?? 0;
   const diagramFingerprint = activeDiagram
     ? `${activeDiagram.title}|${activeDiagram.steps.length}|${activeDiagram.steps[0]?.id ?? ''}`
@@ -122,7 +335,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
 
   useEffect(() => {
     setLocalStencil(null);
-  }, [courseId, diagramFingerprint]);
+  }, [courseId, safePropDiagram]);
 
   useEffect(() => {
     setInkColor((prev) => {
@@ -142,19 +355,19 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reducedMotion) {
+    if (reducedMotion || totalSteps <= 4) {
       setVisibleSteps(totalSteps);
       setIsAnimating(false);
       return;
     }
 
-    setVisibleSteps(replayNonce > 0 ? 1 : Math.min(2, totalSteps));
+    setVisibleSteps(replayNonce > 0 ? 1 : Math.min(3, totalSteps));
     setIsAnimating(true);
   }, [diagramFingerprint, replayNonce, totalSteps]);
 
   useEffect(() => {
     if (!isAnimating || !activeDiagram || totalSteps === 0) return;
-    const stepMs = speedMultiplier === 2 ? 35 : 70;
+    const stepMs = speedMultiplier === 2 ? 25 : 45;
     const interval = window.setInterval(() => {
       setVisibleSteps((curr) => {
         if (curr >= totalSteps) {
@@ -857,7 +1070,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
         }}
       >
         <div
-          className="w-full h-full origin-center transition-transform duration-150"
+          className="absolute inset-0 origin-center transition-transform duration-150"
           style={{ transform: `scale(${zoom})` }}
         >
           <svg
@@ -866,7 +1079,7 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
             className="absolute inset-0 w-full h-full pointer-events-none"
             preserveAspectRatio="xMidYMid meet"
           >
-            {activeDiagram?.steps.slice(0, visibleSteps).map((step, i) => renderStep(step, i))}
+            {activeDiagram?.steps.slice(0, Math.max(visibleSteps, activeDiagram.steps.length > 0 ? 1 : 0)).map((step, i) => renderStep(step, i))}
           </svg>
 
           <canvas

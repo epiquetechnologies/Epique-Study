@@ -249,6 +249,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ttsProvider: 'gemini',
   ttsVoice: 'Kore',
   courseSortBy: 'syllabus',
+  aiReliabilityMode: 'adaptive',
+  toneRatio: 35,
 };
 
 export function saveLocalProfileSnapshot(profile: UserProfile): void {

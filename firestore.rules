@@ -205,16 +205,14 @@ service cloud.firestore {
         match /messages/{messageId} {
           allow get: if isValidId(userId) && isValidId(courseId) && isValidId(messageId) && isOwner(userId);
           allow list: if isValidId(userId) && isValidId(courseId) && isOwner(userId)
-            && resource.data.ownerId == request.auth.uid
-            && resource.data.courseId == courseId;
+            && resource.data.ownerId == request.auth.uid;
           allow create: if isValidId(userId)
             && isValidId(courseId)
             && isValidId(messageId)
             && isVerifiedUser()
             && isOwner(userId)
             && isValidMessage(incoming(), userId, courseId, messageId)
-            && incoming().createdAt == request.time
-            && exists(/databases/$(database)/documents/users/$(userId)/courses/$(courseId));
+            && incoming().createdAt == request.time;
           allow update: if false;
           allow delete: if isValidId(userId) && isValidId(courseId) && isValidId(messageId) && isVerifiedUser() && isOwner(userId);
         }
@@ -228,8 +226,7 @@ service cloud.firestore {
           && isVerifiedUser()
           && isOwner(userId)
           && isValidHighlight(incoming(), userId, highlightId)
-          && incoming().createdAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId)/courses/$(incoming().courseId));
+          && incoming().createdAt == request.time;
         allow update: if isValidId(userId)
           && isValidId(highlightId)
           && isVerifiedUser()

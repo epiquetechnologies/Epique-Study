@@ -10,6 +10,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   getFirestore,
@@ -127,31 +128,66 @@ export async function signOutFirebase(): Promise<void> {
 
 const sanitizeId = (val: string) => val.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
 
+// Per-document async mutex queue prevents concurrent getDoc -> setDoc races
+// (e.g., createCourseRecord + sendMessageToCourse firing simultaneously).
+const docLocks = new Map<string, Promise<void>>();
+
+function withDocLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const previous = docLocks.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(task);
+  const cleanup = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  docLocks.set(key, cleanup);
+  cleanup.finally(() => {
+    if (docLocks.get(key) === cleanup) {
+      docLocks.delete(key);
+    }
+  });
+  return next;
+}
+
 export async function upsertUserProfileInFirestore(profile: UserProfile): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid || uid !== profile.uid) return;
   const path = `users/${uid}`;
-  try {
-    const ref = doc(db, 'users', uid);
-    await setDoc(
-      ref,
-      {
-        uid,
-        displayName: (profile.displayName || 'Scholar').slice(0, 80),
-        avatarUrl: (profile.avatarUrl || '').slice(0, 500),
-        themePreference: profile.themePreference,
-        xp: Math.max(0, Math.round(profile.xp)),
-        streakDays: Math.max(0, Math.round(profile.streakDays)),
-        studyMinutes: Math.max(0, Math.round(profile.studyMinutes)),
-        masteryAvg: Math.max(0, Math.min(100, Math.round(profile.masteryAvg))),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      const ref = doc(db, 'users', uid);
+      const snap = await getDoc(ref);
+      const safeName = (profile.displayName?.trim() || 'Scholar').slice(0, 80);
+      const safeAvatar = (profile.avatarUrl || '').slice(0, 500);
+      const safeTheme = profile.themePreference === 'dark' ? 'dark' : 'light';
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          uid,
+          displayName: safeName,
+          avatarUrl: safeAvatar,
+          themePreference: safeTheme,
+          xp: Math.max(0, Math.round(profile.xp || 0)),
+          streakDays: Math.max(0, Math.round(profile.streakDays || 0)),
+          studyMinutes: Math.max(0, Math.round(profile.studyMinutes || 0)),
+          masteryAvg: Math.max(0, Math.min(100, Math.round(profile.masteryAvg || 0))),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(ref, {
+          displayName: safeName,
+          avatarUrl: safeAvatar,
+          themePreference: safeTheme,
+          xp: Math.max(0, Math.round(profile.xp || 0)),
+          streakDays: Math.max(0, Math.round(profile.streakDays || 0)),
+          studyMinutes: Math.max(0, Math.round(profile.studyMinutes || 0)),
+          masteryAvg: Math.max(0, Math.min(100, Math.round(profile.masteryAvg || 0))),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  });
 }
 
 export async function updateUserProfileFields(
@@ -160,14 +196,30 @@ export async function updateUserProfileFields(
 ): Promise<void> {
   if (!auth.currentUser || auth.currentUser.uid !== uid) return;
   const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      ...fields,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      const ref = doc(db, 'users', uid);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      const sanitizedFields: Record<string, unknown> = {};
+      if (typeof fields.displayName === 'string' && fields.displayName.trim()) {
+        sanitizedFields.displayName = fields.displayName.trim().slice(0, 80);
+      }
+      if (fields.themePreference === 'light' || fields.themePreference === 'dark') {
+        sanitizedFields.themePreference = fields.themePreference;
+      }
+      if (typeof fields.xp === 'number') sanitizedFields.xp = Math.max(0, Math.round(fields.xp));
+      if (typeof fields.streakDays === 'number') sanitizedFields.streakDays = Math.max(0, Math.round(fields.streakDays));
+      if (typeof fields.studyMinutes === 'number') sanitizedFields.studyMinutes = Math.max(0, Math.round(fields.studyMinutes));
+      if (typeof fields.masteryAvg === 'number') sanitizedFields.masteryAvg = Math.max(0, Math.min(100, Math.round(fields.masteryAvg)));
+      await updateDoc(ref, {
+        ...sanitizedFields,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  });
 }
 
 export async function upsertCourseInFirestore(course: Course): Promise<void> {
@@ -175,27 +227,47 @@ export async function upsertCourseInFirestore(course: Course): Promise<void> {
   if (!uid) return;
   const cid = sanitizeId(course.id);
   const path = `users/${uid}/courses/${cid}`;
-  try {
-    await setDoc(
-      doc(db, 'users', uid, 'courses', cid),
-      {
-        id: cid,
-        ownerId: uid,
-        title: course.title.slice(0, 140),
-        subject: course.subject.slice(0, 60),
-        summary: course.summary.slice(0, 400),
-        coverImage: course.coverImage.slice(0, 500),
-        mastery: Math.max(0, Math.min(100, Math.round(course.mastery))),
-        messageCount: Math.max(0, Math.round(course.messageCount)),
-        offlineCached: Boolean(course.offlineCached),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      const courseRef = doc(db, 'users', uid, 'courses', cid);
+      const snap = await getDoc(courseRef);
+      const safeTitle = (course.title?.trim() || 'Study Session').slice(0, 140);
+      const safeSubject = (course.subject?.trim() || 'General').slice(0, 60);
+      const safeSummary = (course.summary || '').slice(0, 400);
+      const safeCover = (course.coverImage || '').slice(0, 500);
+      const safeMastery = Math.max(0, Math.min(100, Math.round(course.mastery || 0)));
+      const safeMsgCount = Math.max(0, Math.min(50000, Math.round(course.messageCount || 0)));
+
+      if (!snap.exists()) {
+        await setDoc(courseRef, {
+          id: cid,
+          ownerId: uid,
+          title: safeTitle,
+          subject: safeSubject,
+          summary: safeSummary,
+          coverImage: safeCover,
+          mastery: safeMastery,
+          messageCount: safeMsgCount,
+          offlineCached: Boolean(course.offlineCached),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(courseRef, {
+          title: safeTitle,
+          subject: safeSubject,
+          summary: safeSummary,
+          coverImage: safeCover,
+          mastery: safeMastery,
+          messageCount: safeMsgCount,
+          offlineCached: Boolean(course.offlineCached),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  });
 }
 
 export async function updateCourseMetadataInFirestore(
@@ -206,17 +278,22 @@ export async function updateCourseMetadataInFirestore(
   if (!uid) return;
   const cid = sanitizeId(courseId);
   const path = `users/${uid}/courses/${cid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid, 'courses', cid), {
-      ...(fields.title ? { title: fields.title.slice(0, 140) } : {}),
-      ...(fields.subject ? { subject: fields.subject.slice(0, 60) } : {}),
-      ...(fields.coverImage ? { coverImage: fields.coverImage.slice(0, 500) } : {}),
-      ...(fields.summary ? { summary: fields.summary.slice(0, 400) } : {}),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      const courseRef = doc(db, 'users', uid, 'courses', cid);
+      const snap = await getDoc(courseRef);
+      if (!snap.exists()) return;
+      await updateDoc(courseRef, {
+        ...(fields.title && fields.title.trim() ? { title: fields.title.trim().slice(0, 140) } : {}),
+        ...(fields.subject && fields.subject.trim() ? { subject: fields.subject.trim().slice(0, 60) } : {}),
+        ...(typeof fields.coverImage === 'string' ? { coverImage: fields.coverImage.slice(0, 500) } : {}),
+        ...(typeof fields.summary === 'string' ? { summary: fields.summary.slice(0, 400) } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  });
 }
 
 export async function deleteCourseInFirestore(courseId: string): Promise<void> {
@@ -224,15 +301,27 @@ export async function deleteCourseInFirestore(courseId: string): Promise<void> {
   if (!uid) return;
   const cid = sanitizeId(courseId);
   const path = `users/${uid}/courses/${cid}`;
-  try {
-    const msgsSnap = await getDocs(
-      query(collection(db, 'users', uid, 'courses', cid, 'messages'), where('ownerId', '==', uid), limit(100)),
-    );
-    await Promise.all(msgsSnap.docs.map((d) => deleteDoc(d.ref)));
-    await deleteDoc(doc(db, 'users', uid, 'courses', cid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      try {
+        const msgsSnap = await getDocs(
+          query(
+            collection(db, 'users', uid, 'courses', cid, 'messages'),
+            where('ownerId', '==', uid),
+            limit(100),
+          ),
+        );
+        if (!msgsSnap.empty) {
+          await Promise.all(msgsSnap.docs.map((d) => deleteDoc(d.ref)));
+        }
+      } catch (cleanErr) {
+        console.warn('Subcollection messages cleanup warning (non-fatal):', cleanErr);
+      }
+      await deleteDoc(doc(db, 'users', uid, 'courses', cid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  });
 }
 
 export async function createMessageInFirestore(message: StudyMessage): Promise<void> {
@@ -241,34 +330,36 @@ export async function createMessageInFirestore(message: StudyMessage): Promise<v
   const cid = sanitizeId(message.courseId);
   const mid = sanitizeId(message.id);
   const path = `users/${uid}/courses/${cid}/messages/${mid}`;
-  try {
-    const payload: Record<string, unknown> = {
-      id: mid,
-      ownerId: uid,
-      courseId: cid,
-      role: message.role,
-      content: message.content.slice(0, 20000),
-      hasDiagram: Boolean(message.hasDiagram && message.diagram),
-      createdAt: serverTimestamp(),
-    };
-    if (message.diagram) {
-      payload.diagram = {
-        title: message.diagram.title.slice(0, 140),
-        subject: message.diagram.subject.slice(0, 60),
-        ...(message.diagram.caption ? { caption: message.diagram.caption.slice(0, 300) } : {}),
-        steps: message.diagram.steps.slice(0, 60),
+  return withDocLock(path, async () => {
+    try {
+      const payload: Record<string, unknown> = {
+        id: mid,
+        ownerId: uid,
+        courseId: cid,
+        role: message.role,
+        content: (message.content?.trim() || '...').slice(0, 20000),
+        hasDiagram: Boolean(message.hasDiagram && message.diagram),
+        createdAt: serverTimestamp(),
       };
+      if (message.diagram) {
+        payload.diagram = {
+          title: (message.diagram.title?.trim() || 'Diagram').slice(0, 140),
+          subject: (message.diagram.subject?.trim() || 'General').slice(0, 60),
+          ...(message.diagram.caption ? { caption: message.diagram.caption.slice(0, 300) } : {}),
+          steps: message.diagram.steps.slice(0, 60),
+        };
+      }
+      if (message.predictiveTip) {
+        payload.predictiveTip = message.predictiveTip.slice(0, 500);
+      }
+      if (message.referenceImages && message.referenceImages.length > 0) {
+        payload.referenceImages = message.referenceImages.slice(0, 4);
+      }
+      await setDoc(doc(db, 'users', uid, 'courses', cid, 'messages', mid), payload);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
     }
-    if (message.predictiveTip) {
-      payload.predictiveTip = message.predictiveTip.slice(0, 500);
-    }
-    if (message.referenceImages && message.referenceImages.length > 0) {
-      payload.referenceImages = message.referenceImages.slice(0, 4);
-    }
-    await setDoc(doc(db, 'users', uid, 'courses', cid, 'messages', mid), payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  });
 }
 
 export async function createHighlightInFirestore(highlight: HighlightNote): Promise<void> {
@@ -277,19 +368,21 @@ export async function createHighlightInFirestore(highlight: HighlightNote): Prom
   const hid = sanitizeId(highlight.id);
   const cid = sanitizeId(highlight.courseId);
   const path = `users/${uid}/highlights/${hid}`;
-  try {
-    await setDoc(doc(db, 'users', uid, 'highlights', hid), {
-      id: hid,
-      ownerId: uid,
-      courseId: cid,
-      courseTitle: highlight.courseTitle.slice(0, 140),
-      excerpt: highlight.excerpt.slice(0, 2000),
-      color: highlight.color,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      await setDoc(doc(db, 'users', uid, 'highlights', hid), {
+        id: hid,
+        ownerId: uid,
+        courseId: cid,
+        courseTitle: (highlight.courseTitle?.trim() || 'Study Session').slice(0, 140),
+        excerpt: (highlight.excerpt?.trim() || 'Highlight').slice(0, 2000),
+        color: highlight.color,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  });
 }
 
 export async function deleteHighlightInFirestore(highlightId: string): Promise<void> {
@@ -297,35 +390,51 @@ export async function deleteHighlightInFirestore(highlightId: string): Promise<v
   if (!uid) return;
   const hid = sanitizeId(highlightId);
   const path = `users/${uid}/highlights/${hid}`;
-  try {
-    await deleteDoc(doc(db, 'users', uid, 'highlights', hid));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'highlights', hid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  });
 }
 
 export async function syncLeaderboardInFirestore(entry: LeaderboardEntry): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid || uid !== entry.uid) return;
   const path = `leaderboard/${uid}`;
-  try {
-    await setDoc(
-      doc(db, 'leaderboard', uid),
-      {
-        uid,
-        displayName: (entry.displayName || 'Scholar').slice(0, 80),
-        topSubject: (entry.topSubject || 'Mathematics').slice(0, 60),
-        xp: Math.max(0, Math.round(entry.xp)),
-        streakDays: Math.max(0, Math.round(entry.streakDays)),
-        masteryAvg: Math.max(0, Math.min(100, Math.round(entry.masteryAvg))),
-        coursesCompleted: Math.max(0, Math.round(entry.coursesCompleted)),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  return withDocLock(path, async () => {
+    try {
+      const leadRef = doc(db, 'leaderboard', uid);
+      const snap = await getDoc(leadRef);
+      const safeDisplayName = (entry.displayName?.trim() || 'Scholar').slice(0, 80);
+      const safeTopSubject = (entry.topSubject?.trim() || 'Mathematics').slice(0, 60);
+      if (!snap.exists()) {
+        await setDoc(leadRef, {
+          uid,
+          displayName: safeDisplayName,
+          topSubject: safeTopSubject,
+          xp: Math.max(0, Math.round(entry.xp || 0)),
+          streakDays: Math.max(0, Math.round(entry.streakDays || 0)),
+          masteryAvg: Math.max(0, Math.min(100, Math.round(entry.masteryAvg || 0))),
+          coursesCompleted: Math.max(0, Math.round(entry.coursesCompleted || 0)),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(leadRef, {
+          displayName: safeDisplayName,
+          topSubject: safeTopSubject,
+          xp: Math.max(0, Math.round(entry.xp || 0)),
+          streakDays: Math.max(0, Math.round(entry.streakDays || 0)),
+          masteryAvg: Math.max(0, Math.min(100, Math.round(entry.masteryAvg || 0))),
+          coursesCompleted: Math.max(0, Math.round(entry.coursesCompleted || 0)),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  });
 }
 
 export function subscribeUserCourses(

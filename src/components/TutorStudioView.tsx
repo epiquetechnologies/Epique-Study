@@ -42,7 +42,7 @@ import type {
 import { cleanTextForSpeech } from '../utils/analytics';
 import { exportStudyToPdf, shareStudySession } from '../utils/pdfExport';
 import { InteractiveStudyWidgets } from './InteractiveStudyWidgets';
-import { LiveWhiteboard } from './LiveWhiteboard';
+import { DiagramPreviewSvg, LiveWhiteboard } from './LiveWhiteboard';
 import { MarkdownMath } from './MarkdownMath';
 
 interface TutorStudioViewProps {
@@ -65,7 +65,9 @@ interface TutorStudioViewProps {
     whiteboardImageBase64?: string,
     options?: { isRetry?: boolean; attachments?: ChatAttachment[] },
   ) => Promise<void>;
+  onUseOfflineFallback?: (prompt: string) => void;
   onHighlight: (excerpt: string, color: HighlightColor) => void;
+  onUpdateSettings?: (patch: Partial<AppSettings>) => void;
   onBackHome: () => void;
   whiteboardSnapshot: string | null;
   onSaveWhiteboardSnapshot: (courseId: string, dataUrl: string) => void;
@@ -200,7 +202,9 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   onDeleteCourse,
   onLogStudyMinutes,
   onSendMessage,
+  onUseOfflineFallback,
   onHighlight,
+  onUpdateSettings,
   onBackHome,
   whiteboardSnapshot,
   onSaveWhiteboardSnapshot,
@@ -229,6 +233,12 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [activeSubtopicId, setActiveSubtopicId] = useState<string | null>(null);
   const [thinkingLabel, setThinkingLabel] = useState<'Thinking...' | 'Contemplating...'>('Thinking...');
+  const [waitlist, setWaitlist] = useState<{
+    prompt: string;
+    secondsLeft: number;
+    attempt: number;
+    active: boolean;
+  } | null>(null);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   const [resourceQuery, setResourceQuery] = useState('');
   const [resourceLoading, setResourceLoading] = useState(false);
@@ -247,9 +257,21 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   const prevCourseIdRef = useRef<string>(course.id);
   const prevMsgCountRef = useRef<number>(messages.length);
   const lastSpokenIdRef = useRef<string | null>(null);
+  const lastAutoBoardIdRef = useRef<string | null>(null);
 
   const isBusy = sending || externalSending;
   const visibleError = errorMsg || externalError;
+  const latestMessageDiagram = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.hasDiagram && m.diagram && m.diagram.steps?.length > 0) {
+        return m.diagram;
+      }
+    }
+    const activeSub = course.subtopicLessons?.find((s) => s.id === activeSubtopicId);
+    return activeSub?.diagram ?? null;
+  }, [messages, course.subtopicLessons, activeSubtopicId]);
+  const effectiveDiagram = activeDiagram ?? latestMessageDiagram;
   const contextualSuggestions = useMemo(
     () => getContextualSuggestions(course, messages),
     [course, messages],
@@ -283,6 +305,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setActionsMenuOpen(false);
     setConfirmDeleteOpen(false);
     setBoardOpen(false);
+    setWaitlist(null);
     setActiveSubtopicId(course.subtopicLessons?.[0]?.id ?? null);
   }, [course.id]);
 
@@ -342,7 +365,18 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   useEffect(() => {
     const withDiagrams = messages.filter((m) => m.hasDiagram && m.diagram);
     if (withDiagrams.length > 0) {
-      setActiveDiagram(withDiagrams[withDiagrams.length - 1].diagram ?? null);
+      const newest = withDiagrams[withDiagrams.length - 1];
+      setActiveDiagram(newest.diagram ?? null);
+      if (
+        newest.role === 'assistant' &&
+        newest.animateReveal &&
+        lastAutoBoardIdRef.current !== newest.id &&
+        typeof window !== 'undefined' &&
+        window.innerWidth >= 1024
+      ) {
+        lastAutoBoardIdRef.current = newest.id;
+        setBoardOpen(true);
+      }
     } else {
       setActiveDiagram(null);
     }
@@ -551,7 +585,21 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     }
   };
 
-  const sendPrompt = async (promptText: string, isRetry = false) => {
+  const isTemporaryBusyMessage = (err: unknown): { busy: boolean; retryAfterSec: number; text: string } => {
+    const obj = err as { temporaryBusy?: boolean; retryAfterMs?: number; message?: string };
+    const text = err instanceof Error ? err.message : String(err || 'Could not reach AI teacher.');
+    const busy = Boolean(
+      obj?.temporaryBusy ||
+        /busy|high demand|rate limit|timed out|503|429/i.test(text),
+    );
+    const retryAfterSec =
+      typeof obj?.retryAfterMs === 'number'
+        ? Math.max(4, Math.min(12, Math.round(obj.retryAfterMs / 1000)))
+        : 6;
+    return { busy, retryAfterSec, text };
+  };
+
+  const sendPrompt = async (promptText: string, isRetry = false, waitlistAttempt = 0) => {
     const trimmed = promptText.trim();
     if ((!trimmed && attachments.length === 0) || isBusy) return;
     const outboundText = trimmed || `Please analyze my attached file(s): ${attachments.map((a) => a.name).join(', ')}`;
@@ -560,16 +608,68 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
       setInput('');
       setAttachments([]);
     }
+    setWaitlist(null);
     setSending(true);
     setErrorMsg(null);
     try {
       await onSendMessage(outboundText, undefined, { isRetry, attachments: outboundAttachments });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not reach AI teacher.');
+      const info = isTemporaryBusyMessage(err);
+      if (info.busy) {
+        if (waitlistAttempt < 2) {
+          const waitSecs = waitlistAttempt === 0 ? info.retryAfterSec : Math.min(10, info.retryAfterSec + 3);
+          setWaitlist({
+            prompt: outboundText,
+            secondsLeft: waitSecs,
+            attempt: waitlistAttempt + 1,
+            active: true,
+          });
+        } else {
+          setWaitlist({
+            prompt: outboundText,
+            secondsLeft: 0,
+            attempt: waitlistAttempt,
+            active: false,
+          });
+        }
+      } else {
+        setErrorMsg(info.text);
+      }
     } finally {
       setSending(false);
     }
   };
+
+  // Automatic spaced Waitlist Queue countdown timer
+  useEffect(() => {
+    if (!waitlist || !waitlist.active) return;
+    if (waitlist.secondsLeft <= 0) {
+      const queuedPrompt = waitlist.prompt;
+      const queuedAttempt = waitlist.attempt;
+      sendPrompt(queuedPrompt, true, queuedAttempt);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setWaitlist((prev) =>
+        prev && prev.active ? { ...prev, secondsLeft: Math.max(0, prev.secondsLeft - 1) } : prev,
+      );
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [waitlist]);
+
+  // Catch Hero-initiated temporary busy errors and place into Waitlist automatically
+  useEffect(() => {
+    if (!externalError || isBusy || waitlist) return;
+    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+    if (lastUser && /busy|high demand|rate limit|timed out|503|429/i.test(externalError)) {
+      setWaitlist({
+        prompt: lastUser.content,
+        secondsLeft: 6,
+        attempt: 1,
+        active: true,
+      });
+    }
+  }, [externalError, isBusy, messages, waitlist]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -696,7 +796,12 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setBoardOpen((v) => !v)}
+            onClick={() => {
+              if (!boardOpen && !activeDiagram && latestMessageDiagram) {
+                setActiveDiagram(latestMessageDiagram);
+              }
+              setBoardOpen((v) => !v);
+            }}
             aria-expanded={boardOpen}
             aria-label={boardOpen ? 'Collapse whiteboard' : 'Expand whiteboard'}
             className={`relative inline-flex items-center gap-1 rounded-full px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors ${
@@ -707,7 +812,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
           >
             <PenTool className="w-3 h-3" />
             <span>Board</span>
-            {activeDiagram && !boardOpen && (
+            {effectiveDiagram && !boardOpen && (
               <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
             )}
           </button>
@@ -867,6 +972,44 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                     </button>
                   )}
 
+                  {onUpdateSettings && (
+                    <div className="px-2.5 py-2 my-0.5 rounded-xl bg-[#F4F4F6]/80 dark:bg-[#24242C]/80 space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">
+                        Explanation Style
+                      </p>
+                      <div className="grid grid-cols-3 gap-1">
+                        {[
+                          { label: 'Simple', value: 15 },
+                          { label: 'Balanced', value: 45 },
+                          { label: 'Formal', value: 85 },
+                        ].map((preset) => {
+                          const currentTone = settings.toneRatio ?? 35;
+                          const isCurrent =
+                            (preset.value <= 25 && currentTone <= 28) ||
+                            (preset.value > 25 && preset.value < 70 && currentTone > 28 && currentTone < 65) ||
+                            (preset.value >= 70 && currentTone >= 65);
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => {
+                                onUpdateSettings({ toneRatio: preset.value });
+                                showToast(`Tutor style: ${preset.label}`);
+                              }}
+                              className={`rounded-lg py-1 text-[10px] font-semibold transition-colors ${
+                                isCurrent
+                                  ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                                  : 'bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-300 hover:opacity-85'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {messages.length > 0 && (
                     <>
                       <button
@@ -970,7 +1113,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
       {/* Complete Expanded Chat Stage + On-Demand Expandable Whiteboard */}
       <div
         className={`flex-1 min-h-0 flex flex-col ${
-          boardOpen ? 'lg:grid lg:grid-cols-12 lg:gap-4' : ''
+          boardOpen ? 'lg:grid lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] lg:gap-4' : ''
         } items-stretch overflow-hidden`}
       >
         {/* Expandable Whiteboard */}
@@ -980,7 +1123,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             className="fixed inset-0 z-50 bg-[#F4F4F6] dark:bg-[#0B0B0D] p-2.5 flex flex-col lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:dark:bg-transparent lg:p-0 lg:order-2 lg:col-span-6 lg:h-full lg:min-h-0"
           >
             <LiveWhiteboard
-              diagram={activeDiagram}
+              diagram={effectiveDiagram}
               courseId={course.id}
               theme={settings.theme}
               pinnedText={pinnedBoardText}
@@ -996,7 +1139,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
         {/* Complete Expanded Chat Feed & Multimodal Composer */}
         <section
           className={`${
-            boardOpen ? 'lg:order-1 lg:col-span-6' : ''
+            boardOpen ? 'lg:order-1 lg:col-span-6 lg:h-full' : ''
           } flex-1 min-h-0 flex flex-col rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_18px_rgba(0,0,0,0.045)] overflow-hidden`}
         >
           <div
@@ -1122,22 +1265,54 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                           {msg.widgets && msg.widgets.length > 0 && (
                             <InteractiveStudyWidgets
                               widgets={msg.widgets}
+                              subject={course.subject}
                               onWidgetSolved={onWidgetSolved}
                             />
                           )}
 
                           {msg.hasDiagram && msg.diagram && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setActiveDiagram(msg.diagram ?? null);
-                                setBoardOpen(true);
-                              }}
-                              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-1.5 text-[11px] font-semibold hover:opacity-90 transition-opacity"
-                            >
-                              <PenTool className="w-3 h-3" />
-                              Open Board: {msg.diagram.title}
-                            </button>
+                            <div className="mt-3 rounded-[20px] bg-white dark:bg-[#151519] shadow-[0_2px_12px_rgba(0,0,0,0.045)] overflow-hidden">
+                              <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-neutral-50/80 dark:bg-[#1B1B20]">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <PenTool className="w-3.5 h-3.5 text-neutral-700 dark:text-neutral-200 shrink-0" />
+                                    <p className="text-xs font-bold text-neutral-950 dark:text-white truncate">
+                                      {msg.diagram.title}
+                                    </p>
+                                  </div>
+                                  {msg.diagram.caption && (
+                                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
+                                      {msg.diagram.caption} · {msg.diagram.steps.length} steps
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setActiveDiagram(msg.diagram ?? null);
+                                    setBoardOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1 text-[11px] font-semibold hover:opacity-90 transition-opacity shrink-0"
+                                >
+                                  Open Board
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveDiagram(msg.diagram ?? null);
+                                  setBoardOpen(true);
+                                }}
+                                aria-label={`Inspect ${msg.diagram.title} on interactive whiteboard`}
+                                className="w-full block p-2 bg-white dark:bg-[#121215] hover:opacity-95 transition-opacity"
+                              >
+                                <DiagramPreviewSvg
+                                  diagram={msg.diagram}
+                                  theme={settings.theme}
+                                  className="w-full h-44 sm:h-52 block"
+                                />
+                              </button>
+                            </div>
                           )}
                         </>
                       )}
@@ -1159,18 +1334,93 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             )}
           </div>
 
-          {visibleError && (
+          {waitlist && !isBusy && (
+            <div
+              data-testid="ai-waitlist-banner"
+              className="mx-3.5 mb-2 rounded-2xl bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-950 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2 shadow-xs"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-3.5 h-3.5 shrink-0 text-amber-700 dark:text-amber-300" />
+                <span className="font-medium truncate">
+                  {waitlist.active
+                    ? `AI servers busy · In study waitlist, retrying in ${waitlist.secondsLeft}s`
+                    : 'AI servers are experiencing high demand right now.'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {waitlist.active ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => sendPrompt(waitlist.prompt, true, waitlist.attempt)}
+                      className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
+                    >
+                      Retry Now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaitlist((prev) => (prev ? { ...prev, active: false } : null))}
+                      className="rounded-full bg-white/80 dark:bg-[#24242B] text-amber-950 dark:text-amber-100 px-2.5 py-1 text-[11px] font-medium hover:opacity-85"
+                    >
+                      Pause Queue
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setWaitlist((prev) =>
+                        prev ? { ...prev, secondsLeft: 6, attempt: 0, active: true } : null,
+                      )
+                    }
+                    className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
+                  >
+                    Rejoin Waitlist
+                  </button>
+                )}
+                {onUseOfflineFallback && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const promptToRescue = waitlist.prompt;
+                      setWaitlist(null);
+                      onUseOfflineFallback(promptToRescue);
+                    }}
+                    className="rounded-full bg-amber-200/80 dark:bg-amber-400/25 text-amber-950 dark:text-amber-100 px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
+                  >
+                    Offline Lesson
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {visibleError && !waitlist && (
             <div className="mx-3.5 mb-2 rounded-2xl bg-red-50 dark:bg-red-950/50 px-3 py-2 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
               <span className="truncate">{visibleError}</span>
-              {messages.length > 0 && messages[messages.length - 1].role === 'user' && !isBusy && (
-                <button
-                  type="button"
-                  onClick={() => sendPrompt(messages[messages.length - 1].content, true)}
-                  className="rounded-full bg-red-700 dark:bg-red-400 text-white dark:text-neutral-950 px-3 py-1 text-[11px] font-semibold shrink-0 hover:opacity-90"
-                >
-                  Retry
-                </button>
-              )}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {messages.length > 0 && messages[messages.length - 1].role === 'user' && !isBusy && (
+                  <button
+                    type="button"
+                    onClick={() => sendPrompt(messages[messages.length - 1].content, true, 0)}
+                    className="rounded-full bg-red-700 dark:bg-red-400 text-white dark:text-neutral-950 px-3 py-1 text-[11px] font-semibold hover:opacity-90"
+                  >
+                    Retry
+                  </button>
+                )}
+                {onUseOfflineFallback && messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+                      onUseOfflineFallback(lastUser?.content || course.title);
+                    }}
+                    className="rounded-full bg-white/85 dark:bg-[#24242B] text-neutral-800 dark:text-neutral-100 px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    Offline Lesson
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

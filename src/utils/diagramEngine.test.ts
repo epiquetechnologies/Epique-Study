@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildConceptSchematicDiagram,
   DIAGRAM_VIEWBOX_HEIGHT,
   DIAGRAM_VIEWBOX_WIDTH,
   isRichDiagram,
@@ -17,6 +18,8 @@ import {
   tokenizeMarkdownPreservingMath,
 } from './latexUtils';
 import { runStudyCode } from './codeSandbox';
+import { SEED_COURSES } from '../data/seedCourses';
+import { buildOfflineTutorFallback } from './offlineTutorFallback';
 
 test('normalizeDiagramSpec clamps out-of-bounds coordinates and filters invalid steps', () => {
   const spec = normalizeDiagramSpec({
@@ -122,12 +125,14 @@ test('getSubjectArtwork, LaTeX helpers, and WinAnsi PDF cleanup produce clean ou
   assert.ok(getSubjectArtwork('Biology').includes('subject_biology_art'));
   assert.ok(getSubjectArtwork('History').endsWith('/history.svg'));
   assert.equal(normalizeLatexDelimiters('Solve \\(x^2 - 4 = 0\\)'), 'Solve $x^2 - 4 = 0$');
+  assert.equal(normalizeLatexDelimiters('Solve $ x^2 - 4 = 0 $'), 'Solve $x^2 - 4 = 0$');
+  assert.equal(normalizeLatexDelimiters('Costs $5 or $10'), 'Costs $5 or $10');
 
   const tokens = tokenizeMarkdownPreservingMath('Solve $x^2 - 5x + 6 = 0$ step by step');
   assert.ok(tokens.includes('$x^2 - 5x + 6 = 0$'));
 
-  const plain = markdownToPlainPdfText('### Heart **Chambers**\nFormula: $\\frac{a}{b}$ and $\\sqrt{16} \\pi \\pm 1$ − $x_1$');
-  assert.equal(plain, 'Heart Chambers\nFormula: (a)/(b) and sqrt(16) pi +/- 1 - x_1');
+  const plain = markdownToPlainPdfText('### Heart **Chambers**\nFormula: $\\frac{a}{b}$ and $\\sqrt{16} \\pi \\pm 1$ − $x_1$ [m/s](unit)');
+  assert.equal(plain, 'Heart Chambers\nFormula: (a)/(b) and sqrt(16) pi +/- 1 - x_1 [m/s](unit)');
   assert.equal(stripLatexToReadableText('\\[x = \\frac{-b \\pm \\sqrt{\\Delta}}{2a}\\]').trim(), 'x = (-b +/- sqrt(Delta ))/(2a)');
 });
 
@@ -143,3 +148,89 @@ test('runStudyCode executes Python Binary Search and JS sandbox safely', () => {
   assert.equal(js.ok, true);
   assert.deepEqual(js.stdout, ['2,4,6']);
 });
+
+test('buildOfflineTutorFallback retrieves curated syllabus lesson and diagram on AI capacity spikes', () => {
+  const res = buildOfflineTutorFallback('Explain quadratic equations and parabola graphs', 'Mathematics', SEED_COURSES);
+  assert.equal(res.detectedSubject, 'Mathematics');
+  assert.ok(res.replyMarkdown.includes('Offline Syllabus Rescue Mode'));
+  assert.ok(res.diagram);
+  assert.ok(res.widgets.length >= 1);
+});
+
+test('normalizeDiagramSpec resolves common LLM step aliases, string coordinates, and tuple points', () => {
+  const spec = normalizeDiagramSpec({
+    title: 'Force Block',
+    subject: 'Physics',
+    steps: [
+      { type: 'rectangle', x: '200', y: '220', width: '140', height: '80', text: 'Mass m' },
+      { shape: 'vector', startX: 340, startY: 260, endX: 480, endY: 260, label: 'F = ma' },
+      { type: 'dot', x: 270, y: 260, radius: '8', label: 'COM' },
+      { type: 'label', x: '400', y: '140', content: 'Acceleration' },
+      {
+        type: 'polyline',
+        points: [
+          [120, 320],
+          [340, 320],
+          [560, 320],
+        ],
+      },
+    ],
+  });
+  assert.ok(spec);
+  assert.equal(spec.steps.length, 5);
+  assert.equal(spec.steps[0].kind, 'rect');
+  assert.equal(spec.steps[0].x1, 200);
+  assert.equal(spec.steps[0].w, 140);
+  assert.equal(spec.steps[0].label, 'Mass m');
+  assert.equal(spec.steps[1].kind, 'arrow');
+  assert.equal(spec.steps[1].x2, 480);
+  assert.equal(spec.steps[2].kind, 'circle');
+  assert.equal(spec.steps[2].r, 8);
+  assert.equal(spec.steps[3].kind, 'text');
+  assert.equal(spec.steps[4].kind, 'curve');
+  assert.equal(spec.steps[4].points?.length, 3);
+  assert.equal(isRichDiagram(spec), true);
+});
+
+test('pickFallbackPresetForPrompt matches new STEM presets and buildConceptSchematicDiagram builds rich fallback', () => {
+  const newton = pickFallbackPresetForPrompt('Explain Newtons second law F = ma pushing a box', 'Physics');
+  assert.ok(newton);
+  assert.match(newton.title, /Newton/i);
+
+  const enzyme = pickFallbackPresetForPrompt('Explain how enzymes work using lock and key model', 'Biology');
+  assert.ok(enzyme);
+  assert.match(enzyme.title, /Enzyme/i);
+
+  const circuit = pickFallbackPresetForPrompt('Draw a series resistor circuit with ammeter and voltmeter', 'Physics');
+  assert.ok(circuit);
+  assert.match(circuit.title, /Circuit/i);
+
+  const wave = pickFallbackPresetForPrompt('Illustrate transverse wave amplitude and wavelength', 'Physics');
+  assert.ok(wave);
+  assert.match(wave.title, /Wave/i);
+
+  const trig = pickFallbackPresetForPrompt('Right triangle trigonometry SOH CAH TOA', 'Mathematics');
+  assert.ok(trig);
+  assert.match(trig.title, /Trigonometry/i);
+
+  const supply = pickFallbackPresetForPrompt('Supply and demand market equilibrium curve', 'Economics');
+  assert.ok(supply);
+  assert.match(supply.title, /Supply/i);
+
+  const schematic = buildConceptSchematicDiagram({
+    title: 'Treaty of Versailles',
+    subject: 'History',
+    prompt: 'Draw a diagram of the Treaty of Versailles terms',
+    keywords: [
+      { term: 'War Guilt Clause' },
+      { term: 'Reparations' },
+      { term: 'Territorial Losses' },
+      { term: 'League of Nations' },
+    ],
+  });
+  const normalized = normalizeDiagramSpec(schematic);
+  assert.ok(normalized);
+  assert.ok(normalized.steps.length >= 8);
+  assert.equal(isRichDiagram(normalized), true);
+});
+

@@ -18,6 +18,46 @@ export function sanitizeSvgPathData(raw: unknown): string | undefined {
   return trimmed;
 }
 
+function toFiniteNum(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed && /^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return undefined;
+}
+
+function resolveDiagramKind(rawKind: unknown): DiagramStep['kind'] | null {
+  if (typeof rawKind !== 'string') return null;
+  const k = rawKind.trim().toLowerCase();
+  if (
+    k === 'line' ||
+    k === 'arrow' ||
+    k === 'circle' ||
+    k === 'ellipse' ||
+    k === 'rect' ||
+    k === 'arc' ||
+    k === 'curve' ||
+    k === 'polygon' ||
+    k === 'path' ||
+    k === 'text'
+  ) {
+    return k;
+  }
+  if (k === 'rectangle' || k === 'box' || k === 'square') return 'rect';
+  if (k === 'oval') return 'ellipse';
+  if (k === 'vector' || k === 'ray') return 'arrow';
+  if (k === 'polyline' || k === 'spline' || k === 'graph' || k === 'wave') return 'curve';
+  if (k === 'poly' || k === 'triangle' || k === 'shape') return 'polygon';
+  if (k === 'label' || k === 'annotation' || k === 'caption' || k === 'title') return 'text';
+  if (k === 'dot' || k === 'point' || k === 'node') return 'circle';
+  if (k === 'segment' || k === 'axis') return 'line';
+  return null;
+}
+
 /**
  * Validates and clamps an AI-generated or cached DiagramSpec into safe coordinates
  * within the 800x520 canonical Whiteboard coordinate space.
@@ -42,26 +82,13 @@ export function normalizeDiagramSpec(raw: unknown): DiagramSpec | null {
     return null;
   }
 
-  const validKinds = new Set([
-    'line',
-    'arrow',
-    'circle',
-    'ellipse',
-    'rect',
-    'arc',
-    'curve',
-    'polygon',
-    'path',
-    'text',
-  ]);
-
-  const clampX = (n: unknown, fallback = 400) =>
-    typeof n === 'number' && Number.isFinite(n)
+  const clampX = (n: number | undefined, fallback = 400) =>
+    n !== undefined && Number.isFinite(n)
       ? Math.max(12, Math.min(DIAGRAM_VIEWBOX_WIDTH - 12, n))
       : fallback;
 
-  const clampY = (n: unknown, fallback = 260) =>
-    typeof n === 'number' && Number.isFinite(n)
+  const clampY = (n: number | undefined, fallback = 260) =>
+    n !== undefined && Number.isFinite(n)
       ? Math.max(12, Math.min(DIAGRAM_VIEWBOX_HEIGHT - 12, n))
       : fallback;
 
@@ -71,18 +98,27 @@ export function normalizeDiagramSpec(raw: unknown): DiagramSpec | null {
   for (const item of candidate.steps.slice(0, 60)) {
     if (!item || typeof item !== 'object') continue;
     const obj = item as Record<string, unknown>;
-    if (typeof obj.x1 === 'number' && Number.isFinite(obj.x1)) rawXs.push(obj.x1);
-    if (typeof obj.x2 === 'number' && Number.isFinite(obj.x2)) rawXs.push(obj.x2);
-    if (typeof obj.cx === 'number' && Number.isFinite(obj.cx)) rawXs.push(obj.cx);
-    if (typeof obj.y1 === 'number' && Number.isFinite(obj.y1)) rawYs.push(obj.y1);
-    if (typeof obj.y2 === 'number' && Number.isFinite(obj.y2)) rawYs.push(obj.y2);
-    if (typeof obj.cy === 'number' && Number.isFinite(obj.cy)) rawYs.push(obj.cy);
+    for (const xKey of ['x1', 'x2', 'cx', 'x', 'startX', 'endX']) {
+      const n = toFiniteNum(obj[xKey]);
+      if (n !== undefined) rawXs.push(n);
+    }
+    for (const yKey of ['y1', 'y2', 'cy', 'y', 'startY', 'endY']) {
+      const n = toFiniteNum(obj[yKey]);
+      if (n !== undefined) rawYs.push(n);
+    }
     if (Array.isArray(obj.points)) {
       for (const p of obj.points) {
-        if (p && typeof p === 'object') {
+        if (Array.isArray(p) && p.length >= 2) {
+          const px = toFiniteNum(p[0]);
+          const py = toFiniteNum(p[1]);
+          if (px !== undefined) rawXs.push(px);
+          if (py !== undefined) rawYs.push(py);
+        } else if (p && typeof p === 'object') {
           const pt = p as { x?: unknown; y?: unknown };
-          if (typeof pt.x === 'number' && Number.isFinite(pt.x)) rawXs.push(pt.x);
-          if (typeof pt.y === 'number' && Number.isFinite(pt.y)) rawYs.push(pt.y);
+          const px = toFiniteNum(pt.x);
+          const py = toFiniteNum(pt.y);
+          if (px !== undefined) rawXs.push(px);
+          if (py !== undefined) rawYs.push(py);
         }
       }
     }
@@ -100,14 +136,16 @@ export function normalizeDiagramSpec(raw: unknown): DiagramSpec | null {
   const spanX = Math.max(1, maxX - minX);
   const spanY = Math.max(1, maxY - minY);
 
-  const mapX = (n: unknown, fallback = 400) => {
-    if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
+  const mapX = (rawVal: unknown, fallback = 400) => {
+    const n = toFiniteNum(rawVal);
+    if (n === undefined) return fallback;
     if (!needsCartesianRescale) return clampX(n, fallback);
     return clampX(96 + ((n - minX) / spanX) * 608, fallback);
   };
 
-  const mapY = (n: unknown, fallback = 260) => {
-    if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
+  const mapY = (rawVal: unknown, fallback = 260) => {
+    const n = toFiniteNum(rawVal);
+    if (n === undefined) return fallback;
     if (!needsCartesianRescale) return clampY(n, fallback);
     // Flip mathematical +Y upward
     return clampY(444 - ((n - minY) / spanY) * 372, fallback);
@@ -116,108 +154,127 @@ export function normalizeDiagramSpec(raw: unknown): DiagramSpec | null {
   const steps: DiagramStep[] = [];
   for (let i = 0; i < Math.min(60, candidate.steps.length); i++) {
     const s = candidate.steps[i] as Record<string, unknown>;
-    if (!s || typeof s !== 'object' || typeof s.kind !== 'string' || !validKinds.has(s.kind)) {
-      continue;
-    }
+    if (!s || typeof s !== 'object') continue;
+    const rawKindToken = s.kind ?? s.type ?? s.shape;
+    const resolvedKind = resolveDiagramKind(rawKindToken);
+    if (!resolvedKind) continue;
+
+    const rawLabelText = s.label ?? s.text ?? s.content ?? s.value;
+    const strokeW = toFiniteNum(s.strokeWidth);
 
     const step: DiagramStep = {
       id:
         typeof s.id === 'string' && s.id.trim()
           ? s.id.trim().slice(0, 48)
           : `step-${i + 1}`,
-      kind: s.kind as DiagramStep['kind'],
+      kind: resolvedKind,
       color: typeof s.color === 'string' ? s.color.slice(0, 32) : undefined,
       fill: typeof s.fill === 'string' ? s.fill.slice(0, 40) : undefined,
       dashed: Boolean(s.dashed),
       strokeWidth:
-        typeof s.strokeWidth === 'number' && Number.isFinite(s.strokeWidth)
-          ? Math.max(1, Math.min(10, s.strokeWidth))
-          : 2.5,
-      label: typeof s.label === 'string' ? s.label.slice(0, 80) : undefined,
+        strokeW !== undefined ? Math.max(1, Math.min(10, strokeW)) : 2.5,
+      label: typeof rawLabelText === 'string' ? rawLabelText.slice(0, 80) : undefined,
     };
 
-    if (s.kind === 'line' || s.kind === 'arrow') {
-      step.x1 = mapX(s.x1, 100);
-      step.y1 = mapY(s.y1, 260);
-      step.x2 = mapX(s.x2, 460);
-      step.y2 = mapY(s.y2, 260);
-    } else if (s.kind === 'circle') {
-      step.cx = mapX(s.cx, 400);
-      step.cy = mapY(s.cy, 260);
+    if (resolvedKind === 'line' || resolvedKind === 'arrow') {
+      step.x1 = mapX(s.x1 ?? s.startX ?? s.x, 100);
+      step.y1 = mapY(s.y1 ?? s.startY ?? s.y, 260);
+      step.x2 = mapX(s.x2 ?? s.endX, 460);
+      step.y2 = mapY(s.y2 ?? s.endY, 260);
+    } else if (resolvedKind === 'circle') {
+      step.cx = mapX(s.cx ?? s.x, 400);
+      step.cy = mapY(s.cy ?? s.y, 260);
+      const isPointToken =
+        typeof rawKindToken === 'string' &&
+        /^(dot|point)$/i.test(rawKindToken.trim());
+      const rawRVal = toFiniteNum(s.r ?? s.radius);
       const rawR =
-        typeof s.r === 'number' && Number.isFinite(s.r)
-          ? needsCartesianRescale && s.r < 5
-            ? Math.max(6, (s.r / spanX) * 608)
-            : s.r
-          : 48;
+        rawRVal !== undefined
+          ? needsCartesianRescale && rawRVal < 5
+            ? Math.max(6, (rawRVal / spanX) * 608)
+            : rawRVal
+          : isPointToken
+            ? 6
+            : 40;
       step.r = Math.max(3, Math.min(240, rawR));
-    } else if (s.kind === 'ellipse') {
-      step.cx = mapX(s.cx, 400);
-      step.cy = mapY(s.cy, 260);
+    } else if (resolvedKind === 'ellipse') {
+      step.cx = mapX(s.cx ?? s.x, 400);
+      step.cy = mapY(s.cy ?? s.y, 260);
+      const rxVal = toFiniteNum(s.rx ?? s.radiusX);
+      const ryVal = toFiniteNum(s.ry ?? s.radiusY);
+      const rotVal = toFiniteNum(s.rotation);
       step.rx =
-        typeof s.rx === 'number' && Number.isFinite(s.rx)
-          ? Math.max(4, Math.min(340, needsCartesianRescale && s.rx < 10 ? (s.rx / spanX) * 608 : s.rx))
+        rxVal !== undefined
+          ? Math.max(4, Math.min(340, needsCartesianRescale && rxVal < 10 ? (rxVal / spanX) * 608 : rxVal))
           : 60;
       step.ry =
-        typeof s.ry === 'number' && Number.isFinite(s.ry)
-          ? Math.max(4, Math.min(240, needsCartesianRescale && s.ry < 10 ? (s.ry / spanY) * 372 : s.ry))
+        ryVal !== undefined
+          ? Math.max(4, Math.min(240, needsCartesianRescale && ryVal < 10 ? (ryVal / spanY) * 372 : ryVal))
           : 36;
-      if (typeof s.rotation === 'number' && Number.isFinite(s.rotation)) {
-        step.rotation = Math.max(-360, Math.min(360, s.rotation));
+      if (rotVal !== undefined) {
+        step.rotation = Math.max(-360, Math.min(360, rotVal));
       }
-    } else if (s.kind === 'rect') {
-      step.x1 = mapX(s.x1, 160);
-      step.y1 = mapY(s.y1, 140);
+    } else if (resolvedKind === 'rect') {
+      step.x1 = mapX(s.x1 ?? s.x, 160);
+      step.y1 = mapY(s.y1 ?? s.y, 140);
+      const wVal = toFiniteNum(s.w ?? s.width);
+      const hVal = toFiniteNum(s.h ?? s.height);
       step.w =
-        typeof s.w === 'number' && Number.isFinite(s.w)
-          ? Math.max(6, Math.min(760, needsCartesianRescale && s.w <= 20 ? (s.w / spanX) * 608 : s.w))
+        wVal !== undefined
+          ? Math.max(6, Math.min(760, needsCartesianRescale && wVal <= 20 ? (wVal / spanX) * 608 : wVal))
           : 120;
       step.h =
-        typeof s.h === 'number' && Number.isFinite(s.h)
-          ? Math.max(6, Math.min(480, needsCartesianRescale && s.h <= 20 ? (s.h / spanY) * 372 : s.h))
+        hVal !== undefined
+          ? Math.max(6, Math.min(480, needsCartesianRescale && hVal <= 20 ? (hVal / spanY) * 372 : hVal))
           : 80;
-    } else if (s.kind === 'arc') {
-      step.cx = mapX(s.cx, 400);
-      step.cy = mapY(s.cy, 260);
-      step.r =
-        typeof s.r === 'number' && Number.isFinite(s.r)
-          ? Math.max(8, Math.min(220, s.r))
-          : 60;
-      step.startAngle = typeof s.startAngle === 'number' ? s.startAngle : 0;
-      step.endAngle = typeof s.endAngle === 'number' ? s.endAngle : 90;
-    } else if (s.kind === 'curve' || s.kind === 'polygon') {
+    } else if (resolvedKind === 'arc') {
+      step.cx = mapX(s.cx ?? s.x, 400);
+      step.cy = mapY(s.cy ?? s.y, 260);
+      const arcR = toFiniteNum(s.r ?? s.radius);
+      step.r = arcR !== undefined ? Math.max(8, Math.min(220, arcR)) : 60;
+      step.startAngle = toFiniteNum(s.startAngle) ?? 0;
+      step.endAngle = toFiniteNum(s.endAngle) ?? 90;
+    } else if (resolvedKind === 'curve' || resolvedKind === 'polygon') {
       // If AI put an SVG path inside a curve step, promote safely to path
-      if (s.kind === 'curve' && !Array.isArray(s.points) && typeof s.d === 'string') {
+      if (resolvedKind === 'curve' && !Array.isArray(s.points) && typeof s.d === 'string') {
         const promotedD = sanitizeSvgPathData(s.d);
         if (!promotedD) continue;
         step.kind = 'path';
         step.d = promotedD;
       } else {
-        const pts = Array.isArray(s.points)
-          ? s.points
-              .slice(0, 48)
-              .filter((p): p is { x: number; y: number } =>
-                Boolean(
-                  p &&
-                    typeof p === 'object' &&
-                    typeof (p as { x?: unknown }).x === 'number' &&
-                    typeof (p as { y?: unknown }).y === 'number',
-                ),
-              )
-              .map((p) => ({ x: mapX(p.x), y: mapY(p.y) }))
-          : [];
+        const pts: Array<{ x: number; y: number }> = [];
+        if (Array.isArray(s.points)) {
+          for (const p of s.points.slice(0, 48)) {
+            if (Array.isArray(p) && p.length >= 2) {
+              const px = toFiniteNum(p[0]);
+              const py = toFiniteNum(p[1]);
+              if (px !== undefined && py !== undefined) {
+                pts.push({ x: mapX(px), y: mapY(py) });
+              }
+            } else if (p && typeof p === 'object') {
+              const pt = p as { x?: unknown; y?: unknown };
+              const px = toFiniteNum(pt.x);
+              const py = toFiniteNum(pt.y);
+              if (px !== undefined && py !== undefined) {
+                pts.push({ x: mapX(px), y: mapY(py) });
+              }
+            }
+          }
+        }
         if (pts.length < 2) continue;
         step.points = pts;
       }
-    } else if (s.kind === 'path') {
+    } else if (resolvedKind === 'path') {
       const safeD = sanitizeSvgPathData(s.d);
       if (!safeD) continue;
       step.d = safeD;
-      if (typeof s.x1 === 'number') step.x1 = mapX(s.x1);
-      if (typeof s.y1 === 'number') step.y1 = mapY(s.y1);
-    } else if (s.kind === 'text') {
-      step.x1 = mapX(s.x1, 400);
-      step.y1 = mapY(s.y1, 260);
+      const x1Val = toFiniteNum(s.x1 ?? s.x);
+      const y1Val = toFiniteNum(s.y1 ?? s.y);
+      if (x1Val !== undefined) step.x1 = mapX(x1Val);
+      if (y1Val !== undefined) step.y1 = mapY(y1Val);
+    } else if (resolvedKind === 'text') {
+      step.x1 = mapX(s.x1 ?? s.x ?? s.cx, 400);
+      step.y1 = mapY(s.y1 ?? s.y ?? s.cy, 260);
       if (!step.label) continue;
     }
 
@@ -611,6 +668,114 @@ export const PRESET_DIAGRAMS: Record<string, DiagramSpec> = {
       { id: 'big-o', kind: 'text', x1: 72, y1: 446, label: 'Complexity: O(log₂ n) · Space: O(1) iterative', color: '#2563EB' },
     ],
   },
+  newtonForces: {
+    title: 'Free-Body Force Diagram & Newton’s Second Law (F = ma)',
+    subject: 'Physics',
+    caption: 'Horizontal applied push F overcoming opposing kinetic friction f while Weight mg balances Normal Force N.',
+    steps: [
+      { id: 'floor', kind: 'rect', x1: 72, y1: 368, w: 656, h: 16, color: '#94A3B8', fill: 'rgba(148, 163, 184, 0.16)' },
+      { id: 'box', kind: 'rect', x1: 310, y1: 238, w: 150, h: 130, color: '#171717', fill: 'rgba(37, 99, 235, 0.10)', strokeWidth: 3, label: 'Mass m' },
+      { id: 'normal', kind: 'arrow', x1: 385, y1: 238, x2: 385, y2: 108, color: '#059669', strokeWidth: 3, label: 'Normal Force (N)' },
+      { id: 'weight', kind: 'arrow', x1: 385, y1: 368, x2: 385, y2: 472, color: '#7C3AED', strokeWidth: 3, label: 'Weight (W = mg)' },
+      { id: 'applied', kind: 'arrow', x1: 460, y1: 302, x2: 642, y2: 302, color: '#2563EB', strokeWidth: 3.5, label: 'Applied Force F' },
+      { id: 'friction', kind: 'arrow', x1: 310, y1: 336, x2: 175, y2: 336, color: '#DC2626', strokeWidth: 2.5, label: 'Friction (f)' },
+      { id: 'accel', kind: 'arrow', x1: 330, y1: 186, x2: 520, y2: 186, color: '#D97706', dashed: true, strokeWidth: 2.5, label: 'Acceleration a = F_net / m' },
+      { id: 'law-eq', kind: 'text', x1: 88, y1: 86, label: 'ΣF_x = F − f = m·a', color: '#2563EB' },
+    ],
+  },
+  enzymeLockKey: {
+    title: 'Enzyme Catalysis: Lock-and-Key Active Site Model',
+    subject: 'Biology',
+    caption: 'Complementary substrate binds specifically into the enzyme active site to form an enzyme-substrate complex, releasing products unchanged.',
+    steps: [
+      { id: 'enzyme-body', kind: 'path', d: 'M 110 220 C 110 140 240 140 240 210 L 195 210 L 195 270 L 240 270 C 240 340 110 340 110 220 Z', color: '#059669', fill: 'rgba(5, 150, 105, 0.14)', strokeWidth: 3 },
+      { id: 'substrate', kind: 'polygon', points: [{ x: 280, y: 205 }, { x: 345, y: 205 }, { x: 345, y: 275 }, { x: 280, y: 275 }, { x: 262, y: 240 }], color: '#2563EB', fill: 'rgba(37, 99, 235, 0.18)', label: 'Substrate' },
+      { id: 'arrow-1', kind: 'arrow', x1: 365, y1: 240, x2: 425, y2: 240, color: '#171717', strokeWidth: 2.5, label: 'Bind' },
+      { id: 'complex-enz', kind: 'path', d: 'M 445 220 C 445 140 575 140 575 210 L 530 210 L 530 270 L 575 270 C 575 340 445 340 445 220 Z', color: '#059669', fill: 'rgba(5, 150, 105, 0.14)', strokeWidth: 3 },
+      { id: 'complex-sub', kind: 'rect', x1: 530, y1: 210, w: 62, h: 60, color: '#2563EB', fill: 'rgba(37, 99, 235, 0.24)', label: 'Complex' },
+      { id: 'arrow-2', kind: 'arrow', x1: 540, y1: 325, x2: 540, y2: 392, color: '#D97706', strokeWidth: 2.5, label: 'Products Released' },
+      { id: 'prod-1', kind: 'circle', cx: 486, cy: 432, r: 24, color: '#DC2626', fill: 'rgba(220, 38, 38, 0.18)', label: 'P₁' },
+      { id: 'prod-2', kind: 'circle', cx: 590, cy: 432, r: 24, color: '#D97706', fill: 'rgba(217, 119, 6, 0.18)', label: 'P₂' },
+      { id: 'lbl-site', kind: 'text', x1: 122, y1: 372, label: 'Active Site (Specific Fit)', color: '#059669' },
+      { id: 'lbl-unchanged', kind: 'text', x1: 122, y1: 420, label: 'Enzyme stays unchanged after reaction', color: '#171717' },
+    ],
+  },
+  electricCircuit: {
+    title: 'Ohm’s Law Series Circuit (V = I·R)',
+    subject: 'Physics',
+    caption: 'Closed DC loop showing Battery EMF source, Ammeter in series, Resistor R, and Voltmeter connected in parallel.',
+    steps: [
+      { id: 'wire-loop', kind: 'rect', x1: 160, y1: 130, w: 480, h: 240, color: '#171717', strokeWidth: 3 },
+      { id: 'battery', kind: 'rect', x1: 136, y1: 222, w: 48, h: 56, color: '#DC2626', fill: '#FFFFFF', label: 'Cell (V)' },
+      { id: 'ammeter', kind: 'circle', cx: 400, cy: 130, r: 26, color: '#2563EB', fill: '#FFFFFF', label: 'A' },
+      { id: 'resistor', kind: 'rect', x1: 335, y1: 350, w: 130, h: 40, color: '#059669', fill: '#FFFFFF', label: 'Resistor R' },
+      { id: 'volt-wire-l', kind: 'line', x1: 310, y1: 370, x2: 310, y2: 452, color: '#7C3AED', strokeWidth: 2 },
+      { id: 'volt-wire-r', kind: 'line', x1: 490, y1: 370, x2: 490, y2: 452, color: '#7C3AED', strokeWidth: 2 },
+      { id: 'volt-wire-b', kind: 'line', x1: 310, y1: 452, x2: 490, y2: 452, color: '#7C3AED', strokeWidth: 2 },
+      { id: 'voltmeter', kind: 'circle', cx: 400, cy: 452, r: 24, color: '#7C3AED', fill: '#FFFFFF', label: 'V' },
+      { id: 'curr-top', kind: 'arrow', x1: 240, y1: 110, x2: 325, y2: 110, color: '#2563EB', strokeWidth: 2.5, label: 'Current I' },
+      { id: 'eq-ohm', kind: 'text', x1: 292, y1: 72, label: 'V = I × R  (Current same everywhere in series)', color: '#2563EB' },
+    ],
+  },
+  waveTransverse: {
+    title: 'Transverse Wave Profile (v = f·λ)',
+    subject: 'Physics',
+    caption: 'Sinusoidal transverse wave showing equilibrium axis, Crest, Trough, Amplitude A, and Wavelength λ.',
+    steps: [
+      { id: 'eq-line', kind: 'arrow', x1: 76, y1: 260, x2: 736, y2: 260, color: '#94A3B8', dashed: true, strokeWidth: 2, label: 'Direction of Travel' },
+      { id: 'disp-axis', kind: 'arrow', x1: 96, y1: 430, x2: 96, y2: 88, color: '#171717', strokeWidth: 2, label: 'Displacement' },
+      {
+        id: 'sine-wave',
+        kind: 'curve',
+        points: [
+          { x: 96, y: 260 },
+          { x: 170, y: 120 },
+          { x: 244, y: 260 },
+          { x: 318, y: 400 },
+          { x: 392, y: 260 },
+          { x: 466, y: 120 },
+          { x: 540, y: 260 },
+          { x: 614, y: 400 },
+          { x: 688, y: 260 },
+        ],
+        color: '#2563EB',
+        strokeWidth: 3.5,
+      },
+      { id: 'amp', kind: 'arrow', x1: 170, y1: 260, x2: 170, y2: 122, color: '#059669', strokeWidth: 2.5, label: 'Amplitude (A)' },
+      { id: 'lambda', kind: 'arrow', x1: 170, y1: 98, x2: 466, y2: 98, color: '#DC2626', strokeWidth: 2.5, label: 'Wavelength (λ)' },
+      { id: 'crest', kind: 'text', x1: 446, y1: 108, label: 'Crest', color: '#2563EB' },
+      { id: 'trough', kind: 'text', x1: 298, y1: 428, label: 'Trough', color: '#2563EB' },
+    ],
+  },
+  rightTriangleTrig: {
+    title: 'Right-Angled Trigonometry & Pythagoras Theorem',
+    subject: 'Mathematics',
+    caption: 'Right triangle showing Hypotenuse (c), Opposite (a), Adjacent (b), angle θ, and SOH-CAH-TOA ratios.',
+    steps: [
+      { id: 'tri', kind: 'polygon', points: [{ x: 180, y: 400 }, { x: 580, y: 400 }, { x: 580, y: 140 }], color: '#2563EB', fill: 'rgba(37, 99, 235, 0.08)', strokeWidth: 3.5 },
+      { id: 'right-sq', kind: 'rect', x1: 552, y1: 372, w: 28, h: 28, color: '#171717', strokeWidth: 2 },
+      { id: 'theta-arc', kind: 'arc', cx: 180, cy: 400, r: 62, startAngle: -34, endAngle: 0, color: '#059669', label: 'θ' },
+      { id: 'lbl-hyp', kind: 'text', x1: 300, y1: 240, label: 'Hypotenuse (c)', color: '#2563EB' },
+      { id: 'lbl-opp', kind: 'text', x1: 594, y1: 274, label: 'Opposite (a)', color: '#DC2626' },
+      { id: 'lbl-adj', kind: 'text', x1: 335, y1: 434, label: 'Adjacent (b)', color: '#059669' },
+      { id: 'lbl-pyth', kind: 'text', x1: 96, y1: 96, label: 'a² + b² = c²   |   sin θ = a/c   |   cos θ = b/c   |   tan θ = a/b', color: '#171717' },
+    ],
+  },
+  supplyDemand: {
+    title: 'Market Equilibrium: Supply & Demand Curves',
+    subject: 'Economics',
+    caption: 'Demand D slopes downward and Supply S slopes upward, intersecting at equilibrium price P* and quantity Q*.',
+    steps: [
+      { id: 'p-axis', kind: 'arrow', x1: 120, y1: 430, x2: 120, y2: 70, color: '#171717', strokeWidth: 2.5, label: 'Price (P)' },
+      { id: 'q-axis', kind: 'arrow', x1: 120, y1: 430, x2: 700, y2: 430, color: '#171717', strokeWidth: 2.5, label: 'Quantity (Q)' },
+      { id: 'demand', kind: 'line', x1: 165, y1: 118, x2: 615, y2: 392, color: '#DC2626', strokeWidth: 3.5, label: 'Demand (D)' },
+      { id: 'supply', kind: 'line', x1: 165, y1: 392, x2: 615, y2: 118, color: '#059669', strokeWidth: 3.5, label: 'Supply (S)' },
+      { id: 'eq-p', kind: 'line', x1: 120, y1: 255, x2: 390, y2: 255, color: '#2563EB', dashed: true, strokeWidth: 2, label: 'P*' },
+      { id: 'eq-q', kind: 'line', x1: 390, y1: 255, x2: 390, y2: 430, color: '#2563EB', dashed: true, strokeWidth: 2, label: 'Q*' },
+      { id: 'eq-pt', kind: 'circle', cx: 390, cy: 255, r: 8, color: '#2563EB', fill: '#2563EB' },
+      { id: 'eq-lbl', kind: 'text', x1: 408, y1: 248, label: 'Equilibrium E (Q*, P*)', color: '#2563EB' },
+    ],
+  },
 };
 
 export function pickFallbackPresetForPrompt(prompt: string, subject: string): DiagramSpec | null {
@@ -618,11 +783,26 @@ export function pickFallbackPresetForPrompt(prompt: string, subject: string): Di
   if (/\b(heart|cardiac|ventricle|atrium|aorta|circulation|vena cava)\b/.test(text)) {
     return PRESET_DIAGRAMS.humanHeart;
   }
+  if (/\b(enzyme|substrate|active site|lock[- ]and[- ]key|cataly[sz])\b/.test(text)) {
+    return PRESET_DIAGRAMS.enzymeLockKey;
+  }
   if (/\b(cell|mitochondria|nucleus|organelle|cytoplasm)\b/.test(text)) {
     return PRESET_DIAGRAMS.animalCell;
   }
   if (/\b(quadratic|parabola|vertex|discriminant|y\s*=\s*x\^2)\b/.test(text)) {
     return PRESET_DIAGRAMS.quadraticParabola;
+  }
+  if (/\b(pythagor[a-z]*|trigonometr[a-z]*|soh\s*cah\s*toa|hypotenuse|sine|cosine|right(?:[- ]angle[d]?)? triangle)\b/.test(text)) {
+    return PRESET_DIAGRAMS.rightTriangleTrig;
+  }
+  if (/\b(newton|free[- ]body|f\s*=\s*ma|friction|normal force|pushing|applied force)\b/.test(text)) {
+    return PRESET_DIAGRAMS.newtonForces;
+  }
+  if (/\b(circuit|ohm|resistor|voltmeter|ammeter|voltage|current)\b/.test(text)) {
+    return PRESET_DIAGRAMS.electricCircuit;
+  }
+  if (/\b(wave|wavelength|crest|trough|amplitude|frequency)\b/.test(text)) {
+    return PRESET_DIAGRAMS.waveTransverse;
   }
   if (/\b(binary search|divide and conquer|sorted array)\b/.test(text)) {
     return PRESET_DIAGRAMS.csBinarySearch;
@@ -639,7 +819,106 @@ export function pickFallbackPresetForPrompt(prompt: string, subject: string): Di
   if (/\b(tetrahedral|hybridization|vsepr|methane|lattice)\b/.test(text)) {
     return PRESET_DIAGRAMS.crystalLattice;
   }
+  if (/\b(supply|demand|equilibrium|elasticity|surplus)\b/.test(text)) {
+    return PRESET_DIAGRAMS.supplyDemand;
+  }
   return null;
+}
+
+/**
+ * Generates a structured visual Concept Map / Step Schematic when an arbitrary prompt
+ * references the whiteboard but no custom vector diagram or preset matched.
+ */
+export function buildConceptSchematicDiagram(params: {
+  title: string;
+  subject: string;
+  prompt?: string;
+  keywords?: Array<{ term: string; definition?: string }>;
+}): DiagramSpec {
+  const cleanTitle = (params.title || params.subject || 'Concept Map').slice(0, 60);
+  const terms = (params.keywords ?? [])
+    .map((k) => k.term.trim())
+    .filter((t) => t.length >= 2)
+    .slice(0, 4);
+
+  const fallbackNodes =
+    terms.length >= 2
+      ? terms
+      : [
+          'Core Principle',
+          'Key Mechanism',
+          'Formula / Rule',
+          'Exam Check',
+        ];
+
+  const nodePositions = [
+    { x: 100, y: 92, color: '#2563EB', fill: 'rgba(37, 99, 235, 0.10)' },
+    { x: 500, y: 92, color: '#059669', fill: 'rgba(5, 150, 105, 0.10)' },
+    { x: 100, y: 344, color: '#D97706', fill: 'rgba(217, 119, 6, 0.10)' },
+    { x: 500, y: 344, color: '#7C3AED', fill: 'rgba(124, 58, 237, 0.10)' },
+  ];
+
+  const steps: DiagramStep[] = [
+    {
+      id: 'core-hub',
+      kind: 'rect',
+      x1: 270,
+      y1: 214,
+      w: 260,
+      h: 84,
+      color: '#171717',
+      fill: 'rgba(23, 23, 23, 0.08)',
+      strokeWidth: 3,
+      label: cleanTitle.slice(0, 32),
+    },
+  ];
+
+  fallbackNodes.forEach((nodeLabel, idx) => {
+    const pos = nodePositions[idx % nodePositions.length];
+    const centerX = pos.x + 100;
+    const centerY = pos.y + 38;
+    const hubX = centerX < 400 ? 330 : 470;
+    const hubY = centerY < 256 ? 214 : 298;
+
+    steps.push({
+      id: `link-${idx}`,
+      kind: 'arrow',
+      x1: hubX,
+      y1: hubY,
+      x2: centerX,
+      y2: centerY < 256 ? pos.y + 78 : pos.y,
+      color: pos.color,
+      strokeWidth: 2.2,
+    });
+    steps.push({
+      id: `node-${idx}`,
+      kind: 'rect',
+      x1: pos.x,
+      y1: pos.y,
+      w: 200,
+      h: 76,
+      color: pos.color,
+      fill: pos.fill,
+      strokeWidth: 2.5,
+      label: nodeLabel.slice(0, 26),
+    });
+  });
+
+  steps.push({
+    id: 'subject-badge',
+    kind: 'text',
+    x1: 320,
+    y1: 472,
+    label: `${params.subject} Visual Study Map`,
+    color: '#2563EB',
+  });
+
+  return {
+    title: cleanTitle,
+    subject: params.subject || 'General',
+    caption: `Visual concept map connecting key components of ${cleanTitle}.`,
+    steps,
+  };
 }
 
 export function isRichDiagram(spec: DiagramSpec | null): boolean {

@@ -52,6 +52,7 @@ import type {
 } from './types/study';
 import { computeXpGain } from './utils/analytics';
 import { normalizeDiagramSpec } from './utils/diagramEngine';
+import { buildOfflineTutorFallback } from './utils/offlineTutorFallback';
 import {
   clearOfflineCache,
   DEFAULT_SETTINGS,
@@ -79,6 +80,16 @@ import { LeaderboardView } from './components/LeaderboardView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
 import { TutorStudioView } from './components/TutorStudioView';
+
+export class TutorBusyError extends Error {
+  temporaryBusy = true;
+  retryAfterMs: number;
+  constructor(message: string, retryAfterMs = 6000) {
+    super(message);
+    this.name = 'TutorBusyError';
+    this.retryAfterMs = retryAfterMs;
+  }
+}
 
 const NEW_SESSION_ID = '__new_session__';
 const SWIPE_ORDER: NavSection[] = ['home', 'studio', 'ranks', 'profile'];
@@ -564,7 +575,9 @@ export default function App() {
         }));
         saveMessageOffline(userMsg);
         if (!profile.isGuest) {
-          upsertCourseInFirestore(course).catch(() => {});
+          if (courseInput.id !== NEW_SESSION_ID) {
+            upsertCourseInFirestore(course).catch(() => {});
+          }
           createMessageInFirestore(userMsg).catch(() => {});
         }
       }
@@ -588,10 +601,14 @@ export default function App() {
           textExcerpt,
         })),
         autoDrawDiagrams: settings.autoDrawDiagrams,
+        aiReliabilityMode: settings.aiReliabilityMode || 'adaptive',
+        toneRatio: settings.toneRatio ?? 35,
       });
 
       type TutorApiPayload = {
         error?: string;
+        temporaryBusy?: boolean;
+        retryAfterMs?: number;
         sessionTitle?: string;
         detectedSubject?: string;
         replyMarkdown?: string;
@@ -603,40 +620,18 @@ export default function App() {
         widgets?: StudyWidget[];
       };
 
-      let payload: TutorApiPayload | null = null;
-      let lastFetchError: unknown = null;
-
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const resp = await fetch('/api/ai/tutor', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: requestBody,
-          });
-          const data = await parseJsonSafe<TutorApiPayload>(resp);
-          if (!resp.ok) {
-            if (resp.status >= 500 && attempt === 0) {
-              await new Promise((r) => setTimeout(r, 450));
-              continue;
-            }
-            throw new Error(data.error || 'Unable to generate AI tutor response.');
-          }
-          payload = data;
-          break;
-        } catch (err) {
-          lastFetchError = err;
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 450));
-            continue;
-          }
-          throw err;
+      const resp = await fetch('/api/ai/tutor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: requestBody,
+      });
+      const payload = await parseJsonSafe<TutorApiPayload>(resp);
+      if (!resp.ok) {
+        const msg = payload.error || 'Unable to generate AI tutor response.';
+        if (resp.status === 503 || resp.status === 429 || payload.temporaryBusy) {
+          throw new TutorBusyError(msg, payload.retryAfterMs ?? 6000);
         }
-      }
-
-      if (!payload) {
-        throw lastFetchError instanceof Error
-          ? lastFetchError
-          : new Error('Unable to reach AI tutor.');
+        throw new Error(msg);
       }
 
       const normalizedDiagram =
@@ -741,8 +736,10 @@ export default function App() {
       messagesByCourse,
       profile.isGuest,
       profile.uid,
+      settings.aiReliabilityMode,
       settings.autoDrawDiagrams,
       settings.syllabus,
+      settings.toneRatio,
     ],
   );
 
@@ -838,6 +835,33 @@ export default function App() {
       }
     },
     [createCourseRecord, sendMessageToCourse],
+  );
+
+  const handleLoadOfflineFallback = useCallback(
+    (prompt: string) => {
+      const target = activeCourse.id === NEW_SESSION_ID ? createCourseRecord(deriveFallbackTitle(activeCourse.subject, prompt), activeCourse.subject) : activeCourse;
+      const fallback = buildOfflineTutorFallback(prompt, target.subject, courses);
+      const aiMsg: StudyMessage = {
+        id: `msg_${Date.now()}_offline`,
+        ownerId: profile.uid,
+        courseId: target.id,
+        role: 'assistant',
+        content: fallback.replyMarkdown,
+        hasDiagram: Boolean(fallback.diagram),
+        diagram: fallback.diagram,
+        keywords: fallback.keywords.length > 0 ? fallback.keywords : undefined,
+        widgets: fallback.widgets.length > 0 ? fallback.widgets : undefined,
+        createdAt: Date.now(),
+        animateReveal: true,
+      };
+      setHeroError(null);
+      setMessagesByCourse((prev) => ({
+        ...prev,
+        [target.id]: [...(prev[target.id] ?? []), aiMsg],
+      }));
+      saveMessageOffline(aiMsg);
+    },
+    [activeCourse, courses, createCourseRecord, profile.uid],
   );
 
   const handleAddHighlight = useCallback(
@@ -1069,6 +1093,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0.94, y: -4 }}
               transition={{ duration: 0.14, ease: 'easeOut' }}
+              className={section === 'studio' ? 'h-full' : undefined}
             >
               {section === 'home' && (
                 <HomeView
@@ -1108,7 +1133,9 @@ export default function App() {
                   onSendMessage={(prompt, img, opts) =>
                     sendMessageToCourse(activeCourse, prompt, img, opts)
                   }
+                  onUseOfflineFallback={handleLoadOfflineFallback}
                   onHighlight={handleAddHighlight}
+                  onUpdateSettings={handleUpdateSettings}
                   onBackHome={() => handleSectionSelect('home')}
                   whiteboardSnapshot={whiteboardSnapshots[activeCourse.id] ?? null}
                   onSaveWhiteboardSnapshot={(cid, dataUrl) => {

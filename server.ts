@@ -5,6 +5,7 @@ import path from 'path';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
 import {
+  buildConceptSchematicDiagram,
   isRichDiagram,
   normalizeDiagramSpec,
   pickFallbackPresetForPrompt,
@@ -12,8 +13,18 @@ import {
 
 const PORT = 3000;
 
+const primaryGeminiKey =
+  process.env.GEMINI_API_KEY?.trim() ||
+  process.env.GEMINI_FALLBACK_API_KEY?.trim() ||
+  '';
+const fallbackGeminiKey =
+  process.env.GEMINI_FALLBACK_API_KEY?.trim() ||
+  process.env.GEMINI_API_KEY?.trim() ||
+  '';
+const hasGeminiKey = Boolean(primaryGeminiKey || fallbackGeminiKey);
+
 const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: primaryGeminiKey,
   httpOptions: {
     headers: {
       'User-Agent': 'aistudio-build',
@@ -21,8 +32,20 @@ const ai = new GoogleGenAI({
   },
 });
 
+const fallbackAi =
+  fallbackGeminiKey && fallbackGeminiKey !== primaryGeminiKey
+    ? new GoogleGenAI({
+        apiKey: fallbackGeminiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      })
+    : null;
+
 const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: primaryGeminiKey || fallbackGeminiKey,
   apiVersion: 'v1beta',
   httpOptions: {
     headers: {
@@ -55,29 +78,54 @@ const ALLOWED_IMAGE_MIMES = new Set([
 const UNSAFE_QUERY_RE =
   /\b(nsfw|porn|xxx|nude|naked|erotic|gore|beheading|suicide|self-harm|bomb|weapon\s*making|methamphetamine|cocaine)\b/i;
 
-const TUTOR_SYSTEM_INSTRUCTION = `You are Epique Study, an interactive, patient, strictly educational and child-safe AI teacher aligned to examination syllabi (ZIMSEC O/A-Level, Cambridge IGCSE, IB Diploma, and General).
+const BASE_TUTOR_SYSTEM_INSTRUCTION = `You are Epique Study, an interactive, patient, strictly educational and child-safe AI teacher aligned to examination syllabi (ZIMSEC O/A-Level, Cambridge IGCSE, IB Diploma, and General).
 Safety & Curriculum Guardrail:
 - Only teach legitimate educational, scientific, mathematical, historical, literary, economic, computing, and study-skills material.
 - Refuse unsafe, explicit, violent, self-harm, illicit, or harmful requests politely and redirect to safe academic study.
 
-Respond ONLY with valid JSON (no markdown fences outside strings). Keep prose crisp and focused (220–420 words) for fast responses.
+Respond ONLY with valid JSON (no markdown fences outside strings). Keep prose focused, scannable, and clear (180–340 words) for fast responses.
+Formatting discipline:
+- Write LaTeX strictly as $x^2$ (no inner spaces inside $) or $$ ... $$ on its own line.
+- Keep normal brackets like [1, 2] or (m/s) as plain text—NEVER write fake Markdown links like [word](note).
 
 Required JSON keys:
 - "sessionTitle": Specific 3–6 word title (e.g. "Human Heart Double Circulation", "Solving Quadratic Equations"). Never "New Chat".
 - "detectedSubject": One of ["Mathematics", "Physics", "Chemistry", "Biology", "Computer Science", "Geography", "History", "English", "Economics"].
-- "imageSearchQuery": Optional 2–5 word educational Wikimedia search phrase when a reference photo/diagram helps; else "".
-- "replyMarkdown": Textbook-grade Markdown with LaTeX ($...$ inline, $$...$$ block) and one short closing Socratic question.
+- "imageSearchQuery": DEFAULT to ""! Only set a 2–4 word real-world query (e.g. "Mount Kilimanjaro", "Plant chloroplast micrograph") if a real photograph or microscope specimen is genuinely needed. NEVER search images for algebra, equations, graphs, code, or diagrams you can draw on the Whiteboard.
+- "replyMarkdown": Clear Markdown explanation tailored to the requested Explanation Style, with crisp math formatting and one short closing Socratic question.
 - "keywords": 2–5 key terms verbatim from replyMarkdown: [{"term": "...", "definition": "..."}].
-- "widgets": 1–2 interactive study tools from:
-  - "multiple_choice": {"id","kind":"multiple_choice","title","question","options":[...],"correctIndex":0,"explanation"}
-  - "select_blank": {"id","kind":"select_blank","title","promptParts":[...],"blanks":[{"options":[...],"correctOption":"..."}],"explanation"}
-  - "sort_order": {"id","kind":"sort_order","title","instruction","correctItems":[...],"explanation"}
-  - "structured_breakdown": {"id","kind":"structured_breakdown","title","markTotal":4,"steps":[{"label":"(a)","prompt":"...","answer":"..."}]}
-  - "code_runner": {"id","kind":"code_runner","title","language":"python"|"javascript"|"pseudocode"|"sql","code":"...","expectedOutput":"...","explanation":"...","hint":"..."} (PREFER for Computer Science & algorithms!)
-- "shouldDrawDiagram": boolean. ALWAYS true when the student asks to draw/illustrate/graph/diagram OR for Biology anatomy, Math parabolas/geometry, Physics forces/waves/circuits, Chemistry molecules/titration, Geography plates/rivers, or CS binary trees/search.
-- "diagram": When shouldDrawDiagram=true, provide {"title","subject","caption","steps":[...]} in 800x520 SVG coordinates (x in [36,764], y in [36,484], +Y is downward so plot higher math Y values at smaller SVG Y!). Include 12–28 well-spaced primitives: axes ("arrow"), smooth "curve" or Bézier "path" ("M ... C ... Z"), "circle", "ellipse", "rect", "polygon", and non-overlapping "text" labels. Never emit just 1 axis arrow for a graph!`;
+- "widgets": 1–2 interactive study tools styled to match the subject theme! Pick from:
+  - "multiple_choice": {"id","kind":"multiple_choice","title","badge?","accent","question","options":[...],"correctIndex":0,"explanation"}
+  - "select_blank": {"id","kind":"select_blank","title","badge?","accent","promptParts":[...],"blanks":[{"options":[...],"correctOption":"..."}],"explanation"}
+  - "sort_order": {"id","kind":"sort_order","title","badge?","accent","instruction","correctItems":[...],"explanation"}
+  - "structured_breakdown": {"id","kind":"structured_breakdown","title","badge?","accent","markTotal":4,"steps":[{"label":"(a)","prompt":"...","answer":"..."}]}
+  - "code_runner": {"id","kind":"code_runner","title","badge?","accent","language":"python"|"javascript"|"pseudocode"|"sql","code":"...","expectedOutput":"...","explanation":"...","hint":"..."} (PREFER for Computer Science!)
+  - "custom_widget": {"id","kind":"custom_widget","mode":"cards"|"compare"|"timeline"|"scenario","title","subtitle?","badge?","accent","items":[{"label":"...","detail":"...","formula?":"...","example?":"..."}],"takeaway?":"..."} (Craft dynamic flashcards, side-by-side comparisons, timelines, or what-if scenarios tailored to the lesson!)
+  Matching "accent" values: "emerald" (Biology/Geography), "cobalt" (Physics/CS), "violet" (Maths), "teal" (Chemistry), "amber" (History/English), "rose" (Economics).
+- "shouldDrawDiagram": boolean. BE PROACTIVE WITH THE WHITEBOARD! Set shouldDrawDiagram=true whenever a sketch, graph, curve, free-body force diagram, circuit, wave, anatomical cross-section, molecule, data structure trace, supply/demand shift, map/plate diagram, or step-by-step visual derivation helps the student understand—even if they did not explicitly ask you to draw. CRITICAL CONTRACT: NEVER say "on the whiteboard", "look at the whiteboard", or "check the board" in replyMarkdown unless shouldDrawDiagram=true AND a complete "diagram" object (8–20 primitives) is present in this same JSON!
+- "diagram": When shouldDrawDiagram=true, provide {"title","subject","caption","steps":[...]} in 800x520 SVG coordinates (x in [36,764], y in [36,484], +Y is downward so plot higher math Y values at smaller SVG Y!). Include 8–20 clear primitives using keys {"kind":"arrow"|"line"|"rect"|"ellipse"|"circle"|"polygon"|"curve"|"path"|"text","x1","y1","x2","y2","w","h","cx","cy","r","rx","ry","d","points":[{"x":...,"y":...}],"label","color"}. Never emit just 1 axis arrow for a graph!`;
 
-function extractJsonText(raw: string): Record<string, unknown> {
+function buildTutorSystemInstruction(toneRatio = 35): string {
+  const ratio = Number.isFinite(toneRatio) ? Math.max(0, Math.min(100, Math.round(toneRatio))) : 35;
+  let toneGuidance: string;
+  if (ratio <= 30) {
+    toneGuidance =
+      `Explanation Style (${ratio}% Formal / ${100 - ratio}% Friendly): VERY SIMPLE & FRIENDLY ENGLISH. Speak like a warm, everyday study buddy explaining to a bright beginner. Use short, clear sentences, everyday words, concrete real-life analogies, and immediately translate any scientific term into plain English.`;
+  } else if (ratio <= 65) {
+    toneGuidance =
+      `Explanation Style (${ratio}% Formal / ${100 - ratio}% Friendly): CLEAR & APPROACHABLE ENGLISH. Explain ideas in plain, easy-to-follow English first, then connect smoothly to exact syllabus keywords. Avoid heavy academic jargon.`;
+  } else {
+    toneGuidance =
+      `Explanation Style (${ratio}% Formal / ${100 - ratio}% Friendly): FORMAL ACADEMIC REGISTER. Use precise, syllabus-exact definitions, structured textbook phrasing, and rigorous exam terminology.`;
+  }
+  return `${BASE_TUTOR_SYSTEM_INSTRUCTION}\n\n${toneGuidance}`;
+}
+
+function extractJsonText(
+  raw: string,
+  fallbackSubject = 'Mathematics',
+  fallbackTitle = 'Study Session',
+): Record<string, unknown> {
   const cleaned = raw
     .trim()
     .replace(/^```json\s*/i, '')
@@ -130,18 +178,21 @@ function extractJsonText(raw: string): Record<string, unknown> {
     try {
       return JSON.parse(repaired) as Record<string, unknown>;
     } catch {
-      // Fallback: extract replyMarkdown if present in partial text
+      // Fallback: extract key fields if present in partial text
       const replyMatch = raw.match(/"replyMarkdown"\s*:\s*"((?:[^"\\]|\\.)*)/);
       if (replyMatch?.[1]) {
         const unescaped = replyMatch[1]
           .replace(/\\n/g, '\n')
           .replace(/\\"/g, '"')
           .replace(/\\\\/g, '\\');
+        const subjMatch = raw.match(/"detectedSubject"\s*:\s*"([^"\\]+)"/);
+        const titleMatch = raw.match(/"sessionTitle"\s*:\s*"([^"\\]+)"/);
+        const drawMatch = raw.match(/"shouldDrawDiagram"\s*:\s*(true|false)/);
         return {
-          sessionTitle: 'Study Session',
-          detectedSubject: 'Mathematics',
+          sessionTitle: titleMatch?.[1]?.trim() || fallbackTitle,
+          detectedSubject: subjMatch?.[1]?.trim() || fallbackSubject,
           replyMarkdown: unescaped,
-          shouldDrawDiagram: false,
+          shouldDrawDiagram: drawMatch?.[1] === 'true',
         };
       }
       throw new Error('Failed to parse structured JSON from AI response (503)');
@@ -227,9 +278,45 @@ const IMAGE_SEARCH_CACHE = new Map<string, { ts: number; data: SafeEducationalIm
 const RESOURCE_SEARCH_CACHE = new Map<string, { ts: number; data: SafeEducationalResource[] }>();
 const CACHE_TTL_MS = 1000 * 60 * 15;
 
+const IMAGE_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'diagram', 'photo', 'image', 'picture', 'illustration',
+  'how', 'what', 'show', 'explain', 'draw', 'process', 'reactions', 'reaction', 'system',
+]);
+
+function extractRelevanceKeywords(q: string): string[] {
+  return q
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !IMAGE_STOP_WORDS.has(w));
+}
+
+function isAllowedWikimediaImageUrl(src: string): boolean {
+  return (
+    src.startsWith('https://upload.wikimedia.org/') ||
+    src.startsWith('https://thumb.wikimedia.org/')
+  );
+}
+
+function isRelevantEducationalImage(
+  title: string,
+  description: string | undefined,
+  src: string,
+  keywords: string[],
+): boolean {
+  if (/(\/(flag_of|commons-logo|ambox|question_book|disambig|stub|wiki-)|\.svg\/|\.ogv$|\.webm$)/i.test(src)) {
+    // Allow crisp Wikipedia PNG/JPG thumbnails; skip tiny UI icons, flags, stubs, videos
+    if (/flag_of|commons-logo|ambox|question_book|disambig|symbol|icon/i.test(src)) return false;
+  }
+  if (keywords.length === 0) return true;
+  const hay = `${title} ${description || ''}`.toLowerCase();
+  if (/\bdisambiguation\b/i.test(hay)) return false;
+  return keywords.some((kw) => hay.includes(kw));
+}
+
 /**
  * Strictly allowlisted educational image search via English Wikipedia / Wikimedia Commons.
- * Filters out unsafe queries, verifies HTTPS upload.wikimedia.org URLs, and caches in memory.
+ * Filters out unsafe queries, checks keyword relevance, verifies HTTPS upload.wikimedia.org URLs, and caches in memory.
  */
 async function searchSafeEducationalImages(
   rawQuery: string,
@@ -246,13 +333,9 @@ async function searchSafeEducationalImages(
   }
 
   const results: SafeEducationalImage[] = [];
-
   const cleanedQuery = q.replace(/[,&/()+]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const simplifiedQuery = cleanedQuery
-    .split(' ')
-    .filter((w) => w.length > 2)
-    .slice(0, 2)
-    .join(' ');
+  const relevanceKeywords = extractRelevanceKeywords(cleanedQuery || q);
+  const simplifiedQuery = relevanceKeywords.slice(0, 2).join(' ');
 
   const fetchWikiImages = async (searchStr: string) => {
     try {
@@ -260,7 +343,7 @@ async function searchSafeEducationalImages(
       wikiUrl.searchParams.set('action', 'query');
       wikiUrl.searchParams.set('generator', 'search');
       wikiUrl.searchParams.set('gsrsearch', searchStr);
-      wikiUrl.searchParams.set('gsrlimit', String(Math.min(6, limit + 2)));
+      wikiUrl.searchParams.set('gsrlimit', String(Math.min(8, limit + 4)));
       wikiUrl.searchParams.set('prop', 'pageimages|description');
       wikiUrl.searchParams.set('piprop', 'thumbnail');
       wikiUrl.searchParams.set('pithumbsize', '720');
@@ -269,7 +352,7 @@ async function searchSafeEducationalImages(
 
       const resp = await fetch(wikiUrl.toString(), {
         headers: { 'User-Agent': 'EpiqueStudy/1.0 (Educational Study App)' },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(2500),
       });
 
       if (resp.ok) {
@@ -278,6 +361,7 @@ async function searchSafeEducationalImages(
             pages?: Record<
               string,
               {
+                index?: number;
                 title?: string;
                 description?: string;
                 thumbnail?: { source?: string };
@@ -285,16 +369,20 @@ async function searchSafeEducationalImages(
             >;
           };
         };
-        const pages = Object.values(data.query?.pages ?? {});
+        const pages = Object.values(data.query?.pages ?? {}).sort(
+          (a, b) => (a.index ?? 99) - (b.index ?? 99),
+        );
         for (const page of pages) {
           const src = page.thumbnail?.source;
-          if (!src || !src.startsWith('https://upload.wikimedia.org/')) continue;
+          if (!src || !isAllowedWikimediaImageUrl(src)) continue;
           if (src.endsWith('.ogv') || src.endsWith('.webm')) continue;
-          if (UNSAFE_QUERY_RE.test(`${page.title || ''} ${page.description || ''}`)) continue;
+          const title = (page.title || searchStr).slice(0, 100);
+          if (UNSAFE_QUERY_RE.test(`${title} ${page.description || ''}`)) continue;
+          if (!isRelevantEducationalImage(title, page.description, src, relevanceKeywords)) continue;
           if (results.some((r) => r.url === src)) continue;
           results.push({
             url: src,
-            title: (page.title || searchStr).slice(0, 100),
+            title,
             source: 'Wikipedia / Wikimedia Commons',
             caption: page.description ? page.description.slice(0, 160) : undefined,
           });
@@ -320,7 +408,7 @@ async function searchSafeEducationalImages(
       commonsUrl.searchParams.set('generator', 'search');
       commonsUrl.searchParams.set('gsrnamespace', '6');
       commonsUrl.searchParams.set('gsrsearch', `${commonsQuery} filetype:bitmap`);
-      commonsUrl.searchParams.set('gsrlimit', String(limit + 2));
+      commonsUrl.searchParams.set('gsrlimit', String(limit + 3));
       commonsUrl.searchParams.set('prop', 'imageinfo');
       commonsUrl.searchParams.set('iiprop', 'url|mime');
       commonsUrl.searchParams.set('iiurlwidth', '720');
@@ -329,7 +417,7 @@ async function searchSafeEducationalImages(
 
       const cResp = await fetch(commonsUrl.toString(), {
         headers: { 'User-Agent': 'EpiqueStudy/1.0 (Educational Study App)' },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(2500),
       });
 
       if (cResp.ok) {
@@ -348,15 +436,16 @@ async function searchSafeEducationalImages(
         for (const page of pages) {
           const info = page.imageinfo?.[0];
           const src = info?.thumburl || info?.url;
-          if (!src || !src.startsWith('https://upload.wikimedia.org/')) continue;
+          if (!src || !isAllowedWikimediaImageUrl(src)) continue;
           if (info?.mime && !info.mime.startsWith('image/')) continue;
-          if (results.some((r) => r.url === src)) continue;
           const cleanTitle = (page.title || q)
             .replace(/^File:/i, '')
             .replace(/\.[a-zA-Z0-9]+$/, '')
             .replace(/_/g, ' ')
             .slice(0, 100);
           if (UNSAFE_QUERY_RE.test(cleanTitle)) continue;
+          if (!isRelevantEducationalImage(cleanTitle, undefined, src, relevanceKeywords)) continue;
+          if (results.some((r) => r.url === src)) continue;
           results.push({
             url: src,
             title: cleanTitle,
@@ -549,64 +638,333 @@ async function searchSafeEducationalResources(
   return combined;
 }
 
+const TUTOR_RESPONSE_CACHE = new Map<string, { ts: number; data: Record<string, unknown> }>();
+const IN_FLIGHT_TUTOR_PROMPTS = new Map<string, Promise<Record<string, unknown>>>();
+const MODEL_COOLDOWN_UNTIL = new Map<string, number>();
+const MODEL_SPIKE_HISTORY = new Map<string, { lastSpikeAt: number; failureCount: number }>();
+
+let tutorQueueTail: Promise<void> = Promise.resolve();
+let activeQueueDepth = 0;
+let lastUpstreamCallAt = 0;
+const MIN_UPSTREAM_GAP_MS = 150;
+const TUTOR_CACHE_TTL_MS = 1000 * 60 * 20;
+
+function enqueueTutorJob<T>(task: () => Promise<T>): Promise<T> {
+  activeQueueDepth += 1;
+  const run = tutorQueueTail.then(async () => {
+    const elapsed = Date.now() - lastUpstreamCallAt;
+    if (elapsed < MIN_UPSTREAM_GAP_MS) {
+      await sleep(MIN_UPSTREAM_GAP_MS - elapsed);
+    }
+    lastUpstreamCallAt = Date.now();
+    try {
+      return await task();
+    } finally {
+      activeQueueDepth = Math.max(0, activeQueueDepth - 1);
+    }
+  });
+  tutorQueueTail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+export type TutorExecutionResponse =
+  | { kind: 'gemini'; text?: string }
+  | { kind: 'backup'; directPayload: Record<string, unknown> };
+
+async function callGroqBackup(
+  promptText: string,
+  systemInstruction: string,
+): Promise<Record<string, unknown> | null> {
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey) return null;
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: promptText },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.2,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) return null;
+    return extractJsonText(content);
+  } catch (err) {
+    console.warn('Groq backup call failed:', err);
+    return null;
+  }
+}
+
+async function callOpenRouterBackup(
+  promptText: string,
+  systemInstruction: string,
+): Promise<Record<string, unknown> | null> {
+  const apiKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) return null;
+  try {
+    const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'HTTP-Referer': 'https://epiquestudy.app',
+        'X-Title': 'Epique Study',
+      },
+      body: JSON.stringify({
+        model: 'meta-llama/llama-3.3-70b-instruct:free',
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: promptText },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.2,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const content = data.choices?.[0]?.message?.content;
+    if (!content) return null;
+    return extractJsonText(content);
+  } catch (err) {
+    console.warn('OpenRouter backup call failed:', err);
+    return null;
+  }
+}
+
+function generateEmergencyAutoRescue(
+  prompt: string,
+  subject: string,
+  courseTitle?: string,
+): Record<string, unknown> {
+  const preset = pickFallbackPresetForPrompt(prompt, subject);
+  const cleanTitle =
+    courseTitle && courseTitle !== 'New Chat' && courseTitle !== 'Untitled Session'
+      ? courseTitle
+      : prompt.trim().slice(0, 48) || `${subject} Core Principles`;
+
+  return {
+    sessionTitle: cleanTitle,
+    detectedSubject: subject,
+    imageSearchQuery: '',
+    replyMarkdown: [
+      `### ${cleanTitle}\n`,
+      `> **High-Demand Auto-Rescue Active**: Live Gemini AI servers are currently experiencing peak traffic spikes (\`503\`). Epique Study instantly prepared this comprehensive syllabus lesson so your study flow is not interrupted.\n`,
+      `#### 1. Core Principles & Concept Breakdown`,
+      `In **${subject}**, mastering **${cleanTitle}** requires understanding the foundational mechanisms, notation, and real-world applications under standard examination syllabi (ZIMSEC, Cambridge, IB).\n`,
+      `Key conceptual takeaways:`,
+      `- **Definition & Mechanism**: Break down complex interactions into atomic steps.`,
+      `- **Mathematical & Empirical Relationships**: Verify equations, isolate variables, and check dimensional units carefully.`,
+      `- **Exam Application**: High-mark questions always reward explicit definitions, labelled sketches, and structured reasoning.\n`,
+      preset ? `#### 2. Visual Blueprint & Interactive Diagram\nWe have loaded the verified multi-step visual diagram below to illustrate key structural pathways and relations.` : '',
+      `\n---\n**Socratic Question for Mastery**: What is the most critical limiting factor or boundary condition that influences this process under standard conditions?`,
+    ].filter(Boolean).join('\n'),
+    keywords: [
+      { term: cleanTitle.split(' ').slice(0, 2).join(' ') || subject, definition: `Fundamental core concept under the ${subject} syllabus.` },
+      { term: 'Equilibrium', definition: 'A balanced state in which opposing forces or actions are equal.' },
+      { term: 'Conservation Principle', definition: 'A principle stating that a particular property does not change during interaction in an isolated system.' },
+    ],
+    widgets: [
+      {
+        id: `auto_quiz_${Date.now()}`,
+        kind: 'multiple_choice',
+        title: `${subject} Syllabus Check`,
+        question: `When analyzing ${cleanTitle}, which approach produces the most reliable exam result?`,
+        options: [
+          'Verify foundational definitions and boundary conditions step-by-step',
+          'Ignore intermediate steps and approximate without checking units',
+          'Rely solely on intuition without verifying theoretical principles',
+          'Skip diagrammatic representation and boundary analysis',
+        ],
+        correctIndex: 0,
+        explanation: 'Systematic step-by-step breakdown with boundary verification ensures consistent high-mark accuracy.',
+      },
+    ],
+    shouldDrawDiagram: Boolean(preset),
+    diagram: preset ?? undefined,
+    isAutoRescued: true,
+  };
+}
+
 async function generateTutorWithRetry(
   parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }>,
-) {
+  mode: 'adaptive' | 'high_stability' | 'ultra_fast' = 'adaptive',
+  systemInstruction: string,
+  fallbackContext?: { prompt: string; subject: string; courseTitle?: string },
+): Promise<TutorExecutionResponse> {
   const jsonPromptConfig = {
-    systemInstruction: TUTOR_SYSTEM_INSTRUCTION,
+    systemInstruction,
     responseMimeType: 'application/json',
   };
 
-  const attempts = [
+  const now = Date.now();
+
+  // Model definitions tuned for low latency & high free-tier capacity
+  const modelSpecs = [
     {
-      model: 'gemini-3.1-flash-lite',
+      model: 'gemini-3.5-flash-lite',
+      config: jsonPromptConfig,
+      timeoutMs: 8500,
+      delayMs: 300,
+      basePriority: mode === 'high_stability' ? 2 : 1,
+    },
+    {
+      model: 'gemini-3.5-flash',
+      config: jsonPromptConfig,
+      timeoutMs: 10000,
+      delayMs: 350,
+      basePriority: mode === 'high_stability' ? 1 : 2,
+    },
+    {
+      model: 'gemini-3.6-flash',
       config: jsonPromptConfig,
       timeoutMs: 10500,
-      delayMs: 650,
+      delayMs: 450,
+      basePriority: 3,
     },
     {
       model: 'gemini-4-hydrogen',
       config: { ...jsonPromptConfig, thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } },
-      timeoutMs: 12500,
-      delayMs: 1150,
+      timeoutMs: 11500,
+      delayMs: 550,
+      basePriority: 4,
     },
     {
       model: 'gemini-3.1-flash-lite',
       config: jsonPromptConfig,
-      timeoutMs: 10500,
-      delayMs: 0,
+      timeoutMs: 9000,
+      delayMs: 450,
+      basePriority: 5,
     },
   ];
 
+  const startedAt = Date.now();
+  const DEADLINE_MS = mode === 'ultra_fast' ? 12000 : 18000;
+  const MAX_GEMINI_ATTEMPTS = 3;
+
+  // Dynamically sort model pool:
+  // Ready models come first. Models with recent spikes are deprioritized.
+  const modelPool = modelSpecs
+    .map((item) => {
+      const readyAt = MODEL_COOLDOWN_UNTIL.get(item.model) ?? 0;
+      const spikeCount = MODEL_SPIKE_HISTORY.get(item.model)?.failureCount ?? 0;
+      const isInCooldown = readyAt > now;
+      const effectiveScore = (isInCooldown ? 10000 : 0) + item.basePriority * 10 + spikeCount * 5;
+      return { item, readyAt, effectiveScore };
+    })
+    .sort((a, b) => a.effectiveScore - b.effectiveScore);
+
+  const attempts = modelPool.map((m) => m.item);
+  const clients = [ai, ...(fallbackAi ? [fallbackAi] : [])];
+
   let lastError: unknown;
+  let totalAttempts = 0;
   for (let i = 0; i < attempts.length; i++) {
-    try {
-      const response = await withTimeout(
-        ai.models.generateContent({
-          model: attempts[i].model,
-          contents: { parts },
-          config: attempts[i].config,
-        }),
-        attempts[i].timeoutMs,
-        attempts[i].model,
-      );
-      return response;
-    } catch (err) {
-      lastError = err;
-      const parsed = parseApiError(err);
-      console.warn(
-        `Tutor model ${attempts[i].model} attempt ${i + 1} failed (${parsed.status}): ${parsed.message}`,
-      );
-      const canFallback =
-        isTransientError(err) || parsed.status === 404 || parsed.status === 400;
-      if (!canFallback || i === attempts.length - 1) {
-        throw err;
+    if (totalAttempts >= MAX_GEMINI_ATTEMPTS || Date.now() - startedAt >= DEADLINE_MS) {
+      break;
+    }
+    const attempt = attempts[i];
+    for (let c = 0; c < clients.length; c++) {
+      const elapsed = Date.now() - startedAt;
+      if (totalAttempts >= MAX_GEMINI_ATTEMPTS || elapsed >= DEADLINE_MS) {
+        break;
       }
-      if (attempts[i].delayMs > 0) {
-        await sleep(attempts[i].delayMs);
+      totalAttempts += 1;
+      const remainingBudgetMs = DEADLINE_MS - elapsed;
+      const effectiveTimeoutMs = Math.min(attempt.timeoutMs, Math.max(4000, remainingBudgetMs));
+      const client = clients[c];
+      try {
+        const response = await withTimeout(
+          client.models.generateContent({
+            model: attempt.model,
+            contents: { parts },
+            config: attempt.config,
+          }),
+          effectiveTimeoutMs,
+          attempt.model,
+        );
+        MODEL_COOLDOWN_UNTIL.delete(attempt.model);
+        const currSpikes = MODEL_SPIKE_HISTORY.get(attempt.model);
+        if (currSpikes && currSpikes.failureCount > 0) {
+          MODEL_COOLDOWN_UNTIL.delete(attempt.model);
+          MODEL_SPIKE_HISTORY.set(attempt.model, {
+            ...currSpikes,
+            failureCount: Math.max(0, currSpikes.failureCount - 1),
+          });
+        }
+        return { kind: 'gemini', text: response.text ?? '' };
+      } catch (err) {
+        lastError = err;
+        const parsed = parseApiError(err);
+        if (parsed.status === 503 || parsed.status === 429) {
+          MODEL_COOLDOWN_UNTIL.set(attempt.model, Date.now() + 15000);
+          const curr = MODEL_SPIKE_HISTORY.get(attempt.model) ?? { lastSpikeAt: 0, failureCount: 0 };
+          MODEL_SPIKE_HISTORY.set(attempt.model, {
+            lastSpikeAt: Date.now(),
+            failureCount: curr.failureCount + 1,
+          });
+        }
+        console.warn(
+          `Tutor model ${attempt.model} (client ${c + 1}) attempt ${totalAttempts} failed (${parsed.status}): ${parsed.message}`,
+        );
+        const canFallback =
+          isTransientError(err) || parsed.status === 404 || parsed.status === 400;
+        if (canFallback && c < clients.length - 1 && Date.now() - startedAt < DEADLINE_MS) {
+          continue;
+        }
+        if (!canFallback) {
+          throw err;
+        }
+        if (Date.now() - startedAt + attempt.delayMs < DEADLINE_MS) {
+          await sleep(attempt.delayMs);
+        }
+        break;
       }
     }
   }
+
+  // Check optional external backup AI providers (Groq / OpenRouter) if keys configured
+  const promptTextPart = parts.find((p): p is { text: string } => 'text' in p);
+  if (promptTextPart?.text) {
+    if (process.env.GROQ_API_KEY) {
+      console.log('Failing over to Groq backup provider...');
+      const groqRes = await callGroqBackup(promptTextPart.text, systemInstruction);
+      if (groqRes) return { kind: 'backup', directPayload: groqRes };
+    }
+    if (process.env.OPENROUTER_API_KEY) {
+      console.log('Failing over to OpenRouter backup provider...');
+      const openRouterRes = await callOpenRouterBackup(promptTextPart.text, systemInstruction);
+      if (openRouterRes) return { kind: 'backup', directPayload: openRouterRes };
+    }
+  }
+
+  // When remote AI is exhausted, activate Emergency Syllabus Auto-Rescue
+  if (fallbackContext) {
+    console.warn('All remote AI models spiked; triggering Emergency Syllabus Auto-Rescue.');
+    return {
+      kind: 'backup',
+      directPayload: generateEmergencyAutoRescue(
+        fallbackContext.prompt,
+        fallbackContext.subject,
+        fallbackContext.courseTitle,
+      ),
+    };
+  }
+
   throw lastError;
 }
 
@@ -618,9 +976,50 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.get('/api/ai/status', (_req, res) => {
+    const now = Date.now();
+    const models = [
+      { id: 'gemini-3.5-flash', tier: 'Low Spike Flash', available: true },
+      { id: 'gemini-3.5-flash-lite', tier: 'Ultra-Fast Flash Lite', available: true },
+      { id: 'gemini-3.6-flash', tier: 'High-Capacity Flash', available: true },
+      { id: 'gemini-4-hydrogen', tier: 'Flagship Flash', available: true },
+      { id: 'gemini-3.1-flash-lite', tier: 'Flash Lite', available: true },
+    ].map((m) => {
+      const cooldownUntil = MODEL_COOLDOWN_UNTIL.get(m.id) ?? 0;
+      const spikes = MODEL_SPIKE_HISTORY.get(m.id)?.failureCount ?? 0;
+      return {
+        ...m,
+        status: cooldownUntil > now ? 'cooldown' : 'ready',
+        cooldownRemainingMs: Math.max(0, cooldownUntil - now),
+        recentSpikes: spikes,
+      };
+    });
+
+    res.json({
+      hasPrimaryGeminiKey: Boolean(primaryGeminiKey),
+      hasFallbackGeminiKey: Boolean(fallbackGeminiKey && fallbackGeminiKey !== primaryGeminiKey),
+      hasGroqBackup: Boolean(process.env.GROQ_API_KEY),
+      hasOpenRouterBackup: Boolean(process.env.OPENROUTER_API_KEY),
+      curatedSyllabusRescueReady: true,
+      models,
+    });
+  });
+
+  app.get('/api/ai/queue-status', (_req, res) => {
+    const now = Date.now();
+    const busyModels = Array.from(MODEL_COOLDOWN_UNTIL.entries())
+      .filter(([, until]) => until > now)
+      .map(([model, until]) => ({ model, remainingMs: until - now }));
+    res.json({
+      queueDepth: activeQueueDepth,
+      busyModels,
+      suggestedRetryMs: busyModels.length >= 2 ? 6000 : 3000,
+    });
+  });
+
   app.get('/api/ai/tts/capabilities', (_req, res) => {
     res.json({
-      gemini: Boolean(process.env.GEMINI_API_KEY),
+      gemini: hasGeminiKey,
       elevenlabs: Boolean(process.env.ELEVENLABS_API_KEY),
       browser: true,
       geminiVoices: Array.from(GEMINI_VOICES),
@@ -659,7 +1058,7 @@ async function startServer() {
   });
 
   app.post('/api/ai/tutor', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasGeminiKey) {
       return res.status(503).json({
         error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
       });
@@ -676,6 +1075,8 @@ async function startServer() {
         whiteboardImageBase64,
         attachments = [],
         autoDrawDiagrams = true,
+        aiReliabilityMode = 'adaptive',
+        toneRatio = 35,
       } = req.body ?? {};
 
       if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -693,6 +1094,13 @@ async function startServer() {
           widgets: [],
         });
       }
+
+      const resolvedTone =
+        typeof toneRatio === 'number' && Number.isFinite(toneRatio)
+          ? Math.max(0, Math.min(100, Math.round(toneRatio)))
+          : 35;
+      const toneBucket = resolvedTone <= 30 ? 'friendly' : resolvedTone <= 65 ? 'balanced' : 'formal';
+      const systemInstruction = buildTutorSystemInstruction(resolvedTone);
 
       const resolvedSubject =
         typeof subject === 'string'
@@ -755,7 +1163,7 @@ async function startServer() {
       const textPrompt = [
         `Session: ${typeof courseTitle === 'string' ? courseTitle : 'New Session'} (Subject hint: ${resolvedSubject}) · Syllabus: ${resolvedSyllabus}`,
         autoDrawDiagrams
-          ? 'Whiteboard: ENABLED (when visually helpful or requested, include rich 12–28 step 800x520 SVG diagram with curve/path + labels).'
+          ? 'Whiteboard: PROACTIVELY DRAW! Include a rich 10–26 step 800x520 SVG diagram ("shouldDrawDiagram": true) whenever visual intuition, graphs, vectors, anatomy, circuits, trees, timelines, or stepped worked boxes help explain this concept.'
           : 'Whiteboard: ON DEMAND (draw if asked to illustrate/graph/diagram).',
         historySummary ? `Recent context:\n${historySummary}` : '',
         attachmentTextSnippets.length > 0 ? attachmentTextSnippets.join('\n\n') : '',
@@ -766,143 +1174,277 @@ async function startServer() {
 
       parts.push({ text: textPrompt });
 
-      const response = await generateTutorWithRetry(parts);
-      const rawText = response.text ?? '{}';
-      const parsed = extractJsonText(rawText);
+      const canUseCache =
+        parts.length === 1 &&
+        !whiteboardImageBase64 &&
+        (!Array.isArray(attachments) || attachments.length === 0);
 
-      // Ensure valid detectedSubject & sessionTitle
-      const subjectStr = typeof parsed.detectedSubject === 'string' ? parsed.detectedSubject : resolvedSubject;
-      const matchedSubject =
-        ALLOWED_SUBJECTS.find((s) => s.toLowerCase() === subjectStr.toLowerCase()) ||
-        (ALLOWED_SUBJECTS.includes(resolvedSubject as (typeof ALLOWED_SUBJECTS)[number])
-          ? resolvedSubject
-          : 'Mathematics');
-      parsed.detectedSubject = matchedSubject;
+      const cacheKey = canUseCache
+        ? `${resolvedSyllabus}|${toneBucket}|${matchedSubjectHint(resolvedSubject)}|${historySummary.slice(-160)}|${prompt.trim().toLowerCase()}`
+        : '';
 
-      if (typeof parsed.sessionTitle !== 'string' || !parsed.sessionTitle.trim()) {
-        parsed.sessionTitle = prompt.trim().slice(0, 44);
-      } else {
-        parsed.sessionTitle = parsed.sessionTitle.trim().slice(0, 80);
+      function matchedSubjectHint(s: string) {
+        return s.trim().toLowerCase();
       }
 
-      // Normalize AI diagram or supply a curated fallback when thin/broken or visually requested
-      const explicitlyRequestedVisual = /\b(draw|illustrate|diagram|sketch|show me|graph|plot|parabola|cross[- ]section|anatom)\b/i.test(
-        prompt,
-      );
-      const asksParabola = /\b(parabola|quadratic)\b/i.test(prompt);
-      let normalized = parsed.diagram ? normalizeDiagramSpec(parsed.diagram) : null;
-      const missingParabolaCurve =
-        asksParabola &&
-        normalized &&
-        !normalized.steps.some((s) => s.kind === 'curve' || s.kind === 'path');
-
-      if (
-        (!normalized || !isRichDiagram(normalized) || missingParabolaCurve) &&
-        (parsed.shouldDrawDiagram || explicitlyRequestedVisual)
-      ) {
-        const presetFallback = pickFallbackPresetForPrompt(prompt, matchedSubject);
-        if (presetFallback) {
-          normalized = presetFallback;
-          parsed.shouldDrawDiagram = true;
-        }
-      }
-      if (normalized && normalized.steps.length >= 2) {
-        parsed.diagram = normalized;
-        parsed.shouldDrawDiagram = true;
-      } else {
-        delete parsed.diagram;
-        parsed.shouldDrawDiagram = false;
-      }
-
-      // Optional Wikimedia educational reference images (strictly time-capped so tutor never stalls)
-      const searchPhrase =
-        typeof parsed.imageSearchQuery === 'string' && parsed.imageSearchQuery.trim()
-          ? parsed.imageSearchQuery.trim()
-          : explicitlyRequestedVisual
-            ? `${prompt.trim().slice(0, 60)} ${matchedSubject}`
-            : '';
-
-      if (searchPhrase && !UNSAFE_QUERY_RE.test(searchPhrase)) {
-        try {
-          const refImages = await withTimeout(
-            searchSafeEducationalImages(searchPhrase, 2),
-            1700,
-            'image-search',
-          );
-          if (refImages.length > 0) {
-            parsed.referenceImages = refImages;
-          }
-        } catch {
-          // Non-fatal: continue smoothly without image enrichment
+      if (canUseCache) {
+        const cached = TUTOR_RESPONSE_CACHE.get(cacheKey);
+        if (cached && Date.now() - cached.ts < TUTOR_CACHE_TTL_MS) {
+          return res.json(cached.data);
         }
       }
 
-      // Sanitize keywords and interactive widgets defensively
-      if (Array.isArray(parsed.keywords)) {
-        parsed.keywords = parsed.keywords.filter(
-          (k: unknown): k is { term: string; definition: string } =>
-            Boolean(
-              k &&
-                typeof k === 'object' &&
-                typeof (k as { term?: unknown }).term === 'string' &&
-                typeof (k as { definition?: unknown }).definition === 'string',
-            ),
+      const executeTutorGeneration = async (): Promise<Record<string, unknown>> => {
+        const response = await enqueueTutorJob(() =>
+          generateTutorWithRetry(
+            parts,
+            aiReliabilityMode as 'adaptive' | 'high_stability' | 'ultra_fast',
+            systemInstruction,
+            {
+              prompt,
+              subject: resolvedSubject,
+              courseTitle,
+            },
+          ),
         );
-      }
+        const fallbackCourseTitle =
+          courseTitle && courseTitle !== 'New Chat' && courseTitle !== 'Untitled Session'
+            ? courseTitle
+            : prompt.trim().slice(0, 48) || 'Study Session';
+        const parsed =
+          response.kind === 'backup'
+            ? response.directPayload
+            : extractJsonText(response.text ?? '{}', resolvedSubject, fallbackCourseTitle);
 
-      if (Array.isArray(parsed.widgets)) {
-        const nowId = Date.now();
-        parsed.widgets = parsed.widgets.filter((w: unknown, idx: number) => {
-          if (!w || typeof w !== 'object') return false;
-          const obj = w as Record<string, unknown>;
-          if (!obj.id || typeof obj.id !== 'string') {
-            obj.id = `w_${nowId}_${idx}`;
-          }
-          if (obj.kind === 'multiple_choice') {
-            return (
-              typeof obj.question === 'string' &&
-              Array.isArray(obj.options) &&
-              obj.options.length >= 2 &&
-              typeof obj.correctIndex === 'number'
+        // Ensure valid detectedSubject & sessionTitle
+        const subjectStr =
+          typeof parsed.detectedSubject === 'string' ? parsed.detectedSubject : resolvedSubject;
+        const matchedSubject =
+          ALLOWED_SUBJECTS.find((s) => s.toLowerCase() === subjectStr.toLowerCase()) ||
+          (ALLOWED_SUBJECTS.includes(resolvedSubject as (typeof ALLOWED_SUBJECTS)[number])
+            ? resolvedSubject
+            : 'Mathematics');
+        parsed.detectedSubject = matchedSubject;
+
+        if (typeof parsed.sessionTitle !== 'string' || !parsed.sessionTitle.trim()) {
+          parsed.sessionTitle = prompt.trim().slice(0, 44);
+        } else {
+          parsed.sessionTitle = parsed.sessionTitle.trim().slice(0, 80);
+        }
+
+        // Normalize AI diagram or supply a curated preset / concept schematic whenever referenced or needed
+        const explicitlyRequestedVisual = /\b(draw|illustrate|diagram|sketch|show me|graph|plot|parabola|cross[- ]section|anatom|visuali[sz]e|whiteboard)\b/i.test(
+          prompt,
+        );
+        const replyMentionsBoard = /\b(whiteboard|interactive board|on the board|diagram|sketch|plot|illustrat)\b/i.test(
+          String(parsed.replyMarkdown || ''),
+        );
+        const asksParabola = /\b(parabola|quadratic)\b/i.test(prompt);
+        let normalized = parsed.diagram ? normalizeDiagramSpec(parsed.diagram) : null;
+        const missingParabolaCurve =
+          asksParabola &&
+          normalized &&
+          !normalized.steps.some((s) => s.kind === 'curve' || s.kind === 'path');
+
+        const needsVisualFallback =
+          !normalized || !isRichDiagram(normalized) || missingParabolaCurve;
+        const shouldProvideBoard =
+          Boolean(parsed.shouldDrawDiagram) ||
+          explicitlyRequestedVisual ||
+          replyMentionsBoard ||
+          Boolean(autoDrawDiagrams);
+
+        if (needsVisualFallback && shouldProvideBoard) {
+          const presetFallback = pickFallbackPresetForPrompt(
+            `${prompt} ${String(parsed.sessionTitle || '')}`,
+            matchedSubject,
+          );
+          if (presetFallback) {
+            normalized = normalizeDiagramSpec(presetFallback);
+            parsed.shouldDrawDiagram = true;
+          } else if (
+            Boolean(parsed.shouldDrawDiagram) ||
+            explicitlyRequestedVisual ||
+            replyMentionsBoard
+          ) {
+            normalized = normalizeDiagramSpec(
+              buildConceptSchematicDiagram({
+                title: String(parsed.sessionTitle || courseTitle || matchedSubject),
+                subject: matchedSubject,
+                prompt,
+                keywords: Array.isArray(parsed.keywords)
+                  ? (parsed.keywords as Array<{ term: string; definition?: string }>)
+                  : [],
+              }),
             );
+            parsed.shouldDrawDiagram = true;
           }
-          if (obj.kind === 'select_blank') {
-            return (
-              Array.isArray(obj.promptParts) &&
-              Array.isArray(obj.blanks) &&
-              obj.blanks.length >= 1
+        }
+        if (normalized && normalized.steps.length >= 2) {
+          parsed.diagram = normalized;
+          parsed.shouldDrawDiagram = true;
+        } else {
+          delete parsed.diagram;
+          parsed.shouldDrawDiagram = false;
+        }
+
+        // Only search real-world educational photos when genuinely needed or requested (never slow down regular chats!)
+        const wantsRealPhoto = /\b(photo|photograph|picture|real[- ]life|microscope|micrograph|specimen|artifact|what does .+ look like)\b/i.test(
+          prompt,
+        );
+        const aiImageQuery =
+          typeof parsed.imageSearchQuery === 'string' ? parsed.imageSearchQuery.trim() : '';
+        const searchPhrase =
+          wantsRealPhoto
+            ? (aiImageQuery || `${prompt.trim().slice(0, 50)} ${matchedSubject}`)
+            : aiImageQuery.length >= 4 && !parsed.shouldDrawDiagram
+              ? aiImageQuery
+              : '';
+
+        if (searchPhrase && !UNSAFE_QUERY_RE.test(searchPhrase)) {
+          try {
+            const refImages = await withTimeout(
+              searchSafeEducationalImages(searchPhrase, 2),
+              1200,
+              'image-search',
             );
+            if (refImages.length > 0) {
+              parsed.referenceImages = refImages;
+            }
+          } catch {
+            // Non-fatal: continue smoothly without image enrichment
           }
-          if (obj.kind === 'sort_order') {
-            return (
-              typeof obj.instruction === 'string' &&
-              Array.isArray(obj.correctItems) &&
-              obj.correctItems.length >= 2
-            );
+        }
+
+        // Sanitize keywords and interactive widgets defensively
+        if (Array.isArray(parsed.keywords)) {
+          parsed.keywords = parsed.keywords.filter(
+            (k: unknown): k is { term: string; definition: string } =>
+              Boolean(
+                k &&
+                  typeof k === 'object' &&
+                  typeof (k as { term?: unknown }).term === 'string' &&
+                  typeof (k as { definition?: unknown }).definition === 'string',
+              ),
+          );
+        }
+
+        const VALID_ACCENTS = new Set(['emerald', 'cobalt', 'amber', 'rose', 'violet', 'teal', 'slate']);
+        if (Array.isArray(parsed.widgets)) {
+          const nowId = Date.now();
+          parsed.widgets = parsed.widgets.filter((w: unknown, idx: number) => {
+            if (!w || typeof w !== 'object') return false;
+            const obj = w as Record<string, unknown>;
+            if (!obj.id || typeof obj.id !== 'string') {
+              obj.id = `w_${nowId}_${idx}`;
+            }
+            if (typeof obj.accent !== 'string' || !VALID_ACCENTS.has(obj.accent)) {
+              delete obj.accent;
+            }
+            if (typeof obj.badge === 'string') {
+              obj.badge = obj.badge.trim().slice(0, 40) || undefined;
+            } else {
+              delete obj.badge;
+            }
+            if (obj.kind === 'multiple_choice') {
+              return (
+                typeof obj.question === 'string' &&
+                Array.isArray(obj.options) &&
+                obj.options.length >= 2 &&
+                typeof obj.correctIndex === 'number'
+              );
+            }
+            if (obj.kind === 'select_blank') {
+              return (
+                Array.isArray(obj.promptParts) &&
+                Array.isArray(obj.blanks) &&
+                obj.blanks.length >= 1
+              );
+            }
+            if (obj.kind === 'sort_order') {
+              return (
+                typeof obj.instruction === 'string' &&
+                Array.isArray(obj.correctItems) &&
+                obj.correctItems.length >= 2
+              );
+            }
+            if (obj.kind === 'structured_breakdown') {
+              return (
+                typeof obj.title === 'string' &&
+                Array.isArray(obj.steps) &&
+                obj.steps.length >= 1
+              );
+            }
+            if (obj.kind === 'code_runner') {
+              return (
+                typeof obj.code === 'string' &&
+                obj.code.trim().length > 0 &&
+                typeof obj.language === 'string'
+              );
+            }
+            if (obj.kind === 'custom_widget') {
+              const validModes = new Set(['cards', 'compare', 'timeline', 'scenario']);
+              if (typeof obj.mode !== 'string' || !validModes.has(obj.mode)) {
+                obj.mode = 'cards';
+              }
+              if (typeof obj.title !== 'string' || !obj.title.trim()) {
+                obj.title = 'Interactive Concept Explorer';
+              }
+              return (
+                Array.isArray(obj.items) &&
+                obj.items.length >= 2 &&
+                obj.items.every(
+                  (it: unknown) =>
+                    Boolean(
+                      it &&
+                        typeof it === 'object' &&
+                        typeof (it as { label?: unknown }).label === 'string' &&
+                        typeof (it as { detail?: unknown }).detail === 'string',
+                    ),
+                )
+              );
+            }
+            return false;
+          });
+        }
+
+        if (canUseCache) {
+          if (TUTOR_RESPONSE_CACHE.size >= 200) {
+            const oldestKey = TUTOR_RESPONSE_CACHE.keys().next().value;
+            if (oldestKey) TUTOR_RESPONSE_CACHE.delete(oldestKey);
           }
-          if (obj.kind === 'structured_breakdown') {
-            return (
-              typeof obj.title === 'string' &&
-              Array.isArray(obj.steps) &&
-              obj.steps.length >= 1
-            );
-          }
-          if (obj.kind === 'code_runner') {
-            return (
-              typeof obj.code === 'string' &&
-              obj.code.trim().length > 0 &&
-              typeof obj.language === 'string'
-            );
-          }
-          return false;
+          TUTOR_RESPONSE_CACHE.set(cacheKey, { ts: Date.now(), data: parsed });
+        }
+
+        return parsed;
+      };
+
+      if (canUseCache) {
+        const inFlight = IN_FLIGHT_TUTOR_PROMPTS.get(cacheKey);
+        if (inFlight) {
+          const sharedResult = await inFlight;
+          return res.json(sharedResult);
+        }
+        const promise = executeTutorGeneration().finally(() => {
+          IN_FLIGHT_TUTOR_PROMPTS.delete(cacheKey);
         });
+        IN_FLIGHT_TUTOR_PROMPTS.set(cacheKey, promise);
+        const result = await promise;
+        return res.json(result);
       }
 
-      return res.json(parsed);
+      const result = await executeTutorGeneration();
+      return res.json(result);
     } catch (error) {
       const { status, message } = parseApiError(error);
       console.error('Tutor API error:', status, message);
-      return res.status(status).json({ error: message });
+      const isTemporaryBusy = status === 503 || status === 429;
+      return res.status(status).json({
+        error: message,
+        temporaryBusy: isTemporaryBusy,
+        retryAfterMs: status === 429 ? 8000 : isTemporaryBusy ? 6000 : undefined,
+        queueDepth: activeQueueDepth,
+      });
     }
   });
 
@@ -924,7 +1466,7 @@ async function startServer() {
       }
 
       if (
-        (provider === 'elevenlabs' || (!process.env.GEMINI_API_KEY && process.env.ELEVENLABS_API_KEY)) &&
+        (provider === 'elevenlabs' || (!hasGeminiKey && process.env.ELEVENLABS_API_KEY)) &&
         process.env.ELEVENLABS_API_KEY
       ) {
         const selectedVoiceId =
@@ -957,7 +1499,7 @@ async function startServer() {
         }
       }
 
-      if (process.env.GEMINI_API_KEY) {
+      if (hasGeminiKey) {
         const safeGeminiVoice =
           typeof voice === 'string' && GEMINI_VOICES.has(voice) ? voice : 'Kore';
         const ttsResponse = await ttsAi.models.generateContent({
@@ -1008,7 +1550,7 @@ async function startServer() {
   });
 
   app.post('/api/ai/transcribe', async (req, res) => {
-    if (!process.env.GEMINI_API_KEY) {
+    if (!hasGeminiKey) {
       return res.status(503).json({ error: 'Gemini API key is not configured on the server.' });
     }
     try {

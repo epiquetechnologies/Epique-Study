@@ -45,14 +45,27 @@ function findMatchRanges(
 ): Array<{ start: number; end: number; color: HighlightColor }> {
   const ranges: Array<{ start: number; end: number; color: HighlightColor }> = [];
   for (const hl of highlights) {
-    const rawSnippet = hl.excerpt.trim();
+    const rawSnippet = hl.excerpt.replace(/\s+/g, ' ').trim();
     if (rawSnippet.length < 4) continue;
-    // Try full snippet, then first 80 chars, then clean non-math prose segments >= 12 chars
+    // Try full snippet, then first 80 chars, then clean non-math prose segments >= 8 chars,
+    // plus 4-word sliding phrase candidates so selections crossing KaTeX still highlight reliably.
     const proseSegments = rawSnippet
       .split(/\$[^$]*\$/)
       .map((s) => s.trim())
-      .filter((s) => s.length >= 12);
-    const candidates = [rawSnippet, rawSnippet.slice(0, 80).trim(), ...proseSegments];
+      .filter((s) => s.length >= 8);
+    const words = rawSnippet.split(/\s+/).filter((w) => w.length >= 2 && !/[$\\^_{}]/.test(w));
+    const windowPhrases: string[] = [];
+    if (words.length >= 4) {
+      for (let i = 0; i <= Math.min(4, words.length - 4); i++) {
+        windowPhrases.push(words.slice(i, i + 4).join(' '));
+      }
+    }
+    const candidates = [
+      rawSnippet,
+      rawSnippet.slice(0, 80).trim(),
+      ...proseSegments,
+      ...windowPhrases,
+    ];
     for (const cand of candidates) {
       if (cand.length < 4) continue;
       const idx = textLower.indexOf(cand.toLowerCase());
@@ -456,6 +469,22 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
       td: ({ children }: { children?: React.ReactNode }) => (
         <td>{renderAnnotated(children)}</td>
       ),
+      a: ({ href, children }: { href?: string; children?: React.ReactNode }) => {
+        if (href && /^(https?:\/\/|mailto:|\/|#)/i.test(href)) {
+          return (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline decoration-neutral-400 underline-offset-2 hover:opacity-80"
+            >
+              {children}
+            </a>
+          );
+        }
+        // Preserve literal brackets when Markdown mistakes [word](note) for a link
+        return <span>[{renderAnnotated(children)}]{href ? `(${href})` : ''}</span>;
+      },
     }),
     [glossary, keywordRegex, mergedHighlights],
   );
@@ -514,12 +543,12 @@ export const MarkdownMath: React.FC<MarkdownMathProps> = ({
       )}
 
       <div
-        className={`prose prose-neutral dark:prose-invert max-w-none text-[14.5px] sm:text-[15px] leading-[1.68] ${
+        className={`max-w-none text-[14.5px] sm:text-[15px] leading-[1.78] ${
           editorialSerif ? 'font-serif-prose' : ''
-        } [&_h3]:text-[15px] [&_h3]:font-bold [&_h3]:mt-2.5 [&_h3]:mb-1.5 [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_code]:font-code-mono [&_code]:text-[13px] [&_code]:bg-white/80 [&_code]:dark:bg-neutral-900 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded-md [&_pre]:overflow-x-auto [&_pre]:no-scrollbar [&_pre]:rounded-2xl [&_pre]:p-3 [&_pre]:bg-[#141416] [&_pre]:text-neutral-100 [&_table]:w-full [&_table]:text-xs [&_th]:text-left [&_th]:py-1.5 [&_td]:py-1.5`}
+        } [&_h2]:text-[16px] [&_h2]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_h3]:text-[15px] [&_h3]:font-bold [&_h3]:mt-3.5 [&_h3]:mb-1.5 [&_h4]:text-[14px] [&_h4]:font-bold [&_h4]:mt-3 [&_h4]:mb-1 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1.5 [&_blockquote]:my-3 [&_blockquote]:pl-3.5 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:dark:border-neutral-700 [&_blockquote]:text-neutral-600 [&_blockquote]:dark:text-neutral-300 [&_code]:font-code-mono [&_code]:text-[13px] [&_code]:bg-white/80 [&_code]:dark:bg-neutral-900 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:rounded-md [&_pre]:overflow-x-auto [&_pre]:no-scrollbar [&_pre]:rounded-2xl [&_pre]:p-3 [&_pre]:my-3 [&_pre]:bg-[#141416] [&_pre]:text-neutral-100 [&_table]:w-full [&_table]:my-3 [&_table]:text-xs [&_th]:text-left [&_th]:py-2 [&_th]:px-2 [&_td]:py-2 [&_td]:px-2`}
       >
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath]}
+          remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
           rehypePlugins={[rehypeKatex]}
           components={markdownComponents}
         >
