@@ -4,8 +4,13 @@ import {
   calculateXpTrajectory,
   cleanTextForSpeech,
   computeRetentionDecay,
+  computeUpdatedStreak,
   computeXpGain,
   forecastCourseReview,
+  getCurrentWeekActivity,
+  getEffectiveStreakDays,
+  getLocalDateKey,
+  mergeWeeklyStudyDays,
   rankLeaderboard,
 } from './analytics';
 import type { Course, LeaderboardEntry } from '../types/study';
@@ -81,3 +86,42 @@ test('cleanTextForSpeech strips markdown and LaTeX symbols cleanly', () => {
   const cleaned = cleanTextForSpeech('## Kinematics\nUse $v = v_0 + at$ to find **velocity**.');
   assert.equal(cleaned, 'Kinematics Use expression to find velocity.');
 });
+
+test('computeUpdatedStreak initializes, increments consecutively, and resets after missed day', () => {
+  const day1 = new Date(2026, 5, 10, 14, 0, 0).getTime();
+  const day2 = new Date(2026, 5, 11, 9, 0, 0).getTime();
+  const day4 = new Date(2026, 5, 13, 10, 0, 0).getTime();
+
+  const first = computeUpdatedStreak(0, undefined, day1);
+  assert.equal(first.streakDays, 1);
+  assert.equal(first.lastStreakDate, getLocalDateKey(day1));
+  assert.equal(first.incremented, true);
+
+  const sameDay = computeUpdatedStreak(first.streakDays, first.lastStreakDate, day1 + 3600000);
+  assert.equal(sameDay.streakDays, 1);
+  assert.equal(sameDay.incremented, false);
+
+  const nextDay = computeUpdatedStreak(sameDay.streakDays, sameDay.lastStreakDate, day2);
+  assert.equal(nextDay.streakDays, 2);
+  assert.equal(nextDay.lastStreakDate, getLocalDateKey(day2));
+  assert.equal(nextDay.incremented, true);
+
+  // Still valid on day2, lapses on day4 (missed day3)
+  assert.equal(getEffectiveStreakDays(nextDay.streakDays, nextDay.lastStreakDate, day2), 2);
+  assert.equal(getEffectiveStreakDays(nextDay.streakDays, nextDay.lastStreakDate, day4), 0);
+
+  const restarted = computeUpdatedStreak(nextDay.streakDays, nextDay.lastStreakDate, day4);
+  assert.equal(restarted.streakDays, 1);
+  assert.equal(restarted.lastStreakDate, getLocalDateKey(day4));
+});
+
+test('mergeWeeklyStudyDays and getCurrentWeekActivity light studied days accurately', () => {
+  const wed = new Date(2026, 5, 10, 12, 0, 0).getTime(); // Wed June 10, 2026
+  const thu = new Date(2026, 5, 11, 12, 0, 0).getTime(); // Thu June 11, 2026
+  let days = mergeWeeklyStudyDays([], wed);
+  days = mergeWeeklyStudyDays(days, thu);
+  assert.equal(days.length, 2);
+  const week = getCurrentWeekActivity(days, 2, getLocalDateKey(thu), thu);
+  assert.deepEqual(week, [false, false, true, true, false, false, false]);
+});
+

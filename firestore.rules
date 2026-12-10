@@ -62,7 +62,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'accountId', 'displayName', 'avatarUrl', 'bio', 'targetExam',
           'interests', 'role', 'friendCount', 'themePreference', 'xp',
-          'streakDays', 'studyMinutes', 'masteryAvg', 'betaUnlocked', 'betaCodeHash',
+          'streakDays', 'lastStreakDate', 'weeklyStudyDays', 'studyMinutes',
+          'masteryAvg', 'betaUnlocked', 'betaCodeHash',
           'isOnline', 'lastSeen', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
@@ -70,15 +71,17 @@ service cloud.firestore {
         && data.uid == request.auth.uid
         && (!('accountId' in data) || isValidAccountId(data.accountId))
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 150000))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
         && (!('targetExam' in data) || data.targetExam in ['ZIMSEC', 'Cambridge IGCSE', 'IB Diploma', 'General'])
-        && (!('interests' in data) || (data.interests is list && data.interests.size() <= 8 && (data.interests.size() == 0 || data.interests[0] is string)))
+        && (!('interests' in data) || (data.interests is list && data.interests.size() <= 12 && (data.interests.size() == 0 || data.interests[0] is string)))
         && (!('role' in data) || data.role in ['scholar', 'admin'])
         && (!('friendCount' in data) || (data.friendCount is number && data.friendCount >= 0 && data.friendCount <= 5000))
         && data.themePreference in ['light', 'dark']
         && data.xp is number && data.xp >= 0 && data.xp <= 10000000
         && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 36500
+        && (!('lastStreakDate' in data) || (data.lastStreakDate is string && data.lastStreakDate.size() <= 20))
+        && (!('weeklyStudyDays' in data) || (data.weeklyStudyDays is list && data.weeklyStudyDays.size() <= 14 && (data.weeklyStudyDays.size() == 0 || data.weeklyStudyDays[0] is string)))
         && data.studyMinutes is number && data.studyMinutes >= 0 && data.studyMinutes <= 10000000
         && (!('masteryAvg' in data) || (data.masteryAvg is number && data.masteryAvg >= 0 && data.masteryAvg <= 100))
         && (!('betaUnlocked' in data) || data.betaUnlocked is bool)
@@ -95,16 +98,17 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'accountId', 'uid', 'displayName', 'avatarUrl', 'bio', 'targetExam',
-          'xp', 'streakDays', 'isOnline', 'lastSeen', 'updatedAt'
+          'interests', 'xp', 'streakDays', 'isOnline', 'lastSeen', 'updatedAt'
         ])
         && isValidAccountId(data.accountId)
         && data.accountId == accountId
         && isValidId(data.uid)
         && data.uid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 150000))
         && (!('bio' in data) || (data.bio is string && data.bio.size() <= 300))
         && (!('targetExam' in data) || data.targetExam in ['ZIMSEC', 'Cambridge IGCSE', 'IB Diploma', 'General'])
+        && (!('interests' in data) || (data.interests is list && data.interests.size() <= 12 && (data.interests.size() == 0 || data.interests[0] is string)))
         && data.xp is number && data.xp >= 0 && data.xp <= 10000000
         && data.streakDays is number && data.streakDays >= 0 && data.streakDays <= 36500
         && (!('isOnline' in data) || data.isOnline is bool)
@@ -130,7 +134,7 @@ service cloud.firestore {
         && isValidAccountId(data.senderAccountId)
         && isValidAccountId(data.receiverAccountId)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
-        && (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 500))
+        && (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 150000))
         && data.status in ['pending', 'accepted', 'declined']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -152,7 +156,7 @@ service cloud.firestore {
         && data.friendUid != userId
         && isValidAccountId(data.friendAccountId)
         && data.friendName is string && data.friendName.size() >= 1 && data.friendName.size() <= 80
-        && (!('friendAvatarUrl' in data) || (data.friendAvatarUrl is string && data.friendAvatarUrl.size() <= 500))
+        && (!('friendAvatarUrl' in data) || (data.friendAvatarUrl is string && data.friendAvatarUrl.size() <= 150000))
         && data.friendXp is number && data.friendXp >= 0 && data.friendXp <= 10000000
         && data.friendStreak is number && data.friendStreak >= 0 && data.friendStreak <= 36500
         && data.createdAt is timestamp
@@ -204,7 +208,7 @@ service cloud.firestore {
         && data.role in ['user', 'assistant', 'system']
         && (data.senderUid == request.auth.uid || (data.role == 'assistant' && (data.senderUid == 'epique_ai_tutor' || data.senderUid == 'ai_tutor')))
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
-        && (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 500))
+        && (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 150000))
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 12000
         && (!('isAiTagged' in data) || data.isAiTagged is bool)
         && (!('sharedResource' in data) || data.sharedResource is map)
@@ -380,7 +384,8 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'accountId', 'displayName', 'avatarUrl', 'bio', 'targetExam',
           'interests', 'role', 'friendCount', 'themePreference', 'xp',
-          'streakDays', 'studyMinutes', 'masteryAvg', 'betaUnlocked', 'betaCodeHash',
+          'streakDays', 'lastStreakDate', 'weeklyStudyDays', 'studyMinutes',
+          'masteryAvg', 'betaUnlocked', 'betaCodeHash',
           'isOnline', 'lastSeen', 'createdAt', 'updatedAt'
         ]);
       allow delete: if false;
@@ -507,7 +512,7 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'avatarUrl', 'bio', 'targetExam', 'xp', 'streakDays', 'isOnline', 'lastSeen', 'updatedAt'
+          'displayName', 'avatarUrl', 'bio', 'targetExam', 'interests', 'xp', 'streakDays', 'isOnline', 'lastSeen', 'updatedAt'
         ]);
       allow delete: if isValidAccountId(accountId) && isVerifiedUser() && existing().uid == request.auth.uid;
     }

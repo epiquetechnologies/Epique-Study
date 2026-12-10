@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Award, Crown, Flame, Globe, LogIn, Medal } from 'lucide-react';
+import { Award, Crown, Flame, Globe, LogIn, Medal, User } from 'lucide-react';
 import type { LeaderboardEntry } from '../types/study';
 import { rankLeaderboard } from '../utils/analytics';
 import { useCachedAsset } from '../utils/offlineAssets';
@@ -198,7 +198,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                         : 'bg-[#F0F0F3] text-neutral-800 dark:bg-[#25252C] dark:text-neutral-100'
                     }`}
                   >
-                    {entry.displayName.charAt(0).toUpperCase()}
+                    <User className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
                     <p className="text-xs sm:text-sm font-semibold truncate">

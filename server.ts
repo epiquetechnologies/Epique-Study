@@ -104,7 +104,7 @@ Required JSON keys:
   - "custom_widget": {"id","kind":"custom_widget","mode":"cards"|"compare"|"timeline"|"scenario","title","subtitle?","badge?","accent","items":[{"label":"...","detail":"...","formula?":"...","example?":"..."}],"takeaway?":"..."}
   - "dynamic_ui": {"id","kind":"dynamic_ui","title","subtitle?","badge?","accent","initialState":{"x":10},"elements":[{"id","type":"slider"|"toggle"|"stepper"|"button"|"input"|"select"|"meter"|"stat"|"callout","label","stateKey?","valueExpr?","min?","max?","step?","unit?","options?"}],"triggers":[{"id","on":"click"|"change"|"threshold","targetIdOrKey","conditionExpr?","instruction","sendDataKeys?","autoSendToAi":true|false}],"takeaway?"}
   Matching "accent" values: "emerald" (Biology/Geography), "cobalt" (Physics/CS), "violet" (Maths), "teal" (Chemistry), "amber" (History/English), "rose" (Economics).
-- "shouldDrawDiagram": boolean. Use the whiteboard SELECTIVELY (~75% when visual intuition clearly helps: coordinate graphs, parabolas, geometry, force vectors, circuits, anatomy cross-sections, molecules, CS trees/arrays, timelines, supply/demand curves). Set shouldDrawDiagram=false and omit "diagram" for quick definitions, grammar/literature advice, vocabulary, or conversational replies where prose or interactive widgets alone are clearer. CRITICAL CONTRACT: NEVER say "on the whiteboard", "look at the whiteboard", or "check the board" in replyMarkdown unless shouldDrawDiagram=true AND a complete "diagram" object (8–22 primitives) is present in this same JSON!
+- "shouldDrawDiagram": boolean. Default to FALSE for most text, definitions, grammar, literature, history prose, vocabulary, or straightforward calculations. Set shouldDrawDiagram=true ONLY when honoring the user's Whiteboard Usage Frequency setting AND a diagram genuinely clarifies spatial, geometric, or graphical structure (coordinate curves, parabolas, geometry, force vectors, circuits, anatomy cross-sections, molecules, CS trees/arrays, economic supply/demand curves). CRITICAL CONTRACT: NEVER say "on the whiteboard", "look at the board", or "check the board" in replyMarkdown unless shouldDrawDiagram=true AND a complete "diagram" object (8–22 primitives) is present in this same JSON!
 - "diagram": When shouldDrawDiagram=true, craft publication-grade layered SVG vector illustrations inside the 800x520 SVG viewport (safe frame x in [48, 752], y in [42, 478]; +Y points DOWNWARD so higher mathematical values use SMALLER y). Apply this 4-Layer SVG Drawing Craftsmanship Blueprint:
   1. Layer 1 — Axes, Grids & Structural Containers: Draw background reference axes, dashed datum/guide lines ("dashed":true), cell membranes, glassware/beaker outlines, or apparatus frames first in calm neutral strokes (#64748B or #171717, "strokeWidth":2).
   2. Layer 2 — Smooth Primary Geometry, Multi-Point Curves & Organic Silhouettes:
@@ -114,8 +114,11 @@ Required JSON keys:
   4. Layer 4 — Collision-Free Callouts: Place concise 1–5 word "kind":"text" labels in clean open whitespace, keeping labels separated by >= 28px vertically and >= 90px horizontally and away from line paths.
   Allowed step fields: {"kind":"arrow"|"line"|"rect"|"ellipse"|"circle"|"arc"|"polygon"|"curve"|"path"|"text","x1","y1","x2","y2","w","h","cx","cy","r","rx","ry","startAngle","endAngle","d","points":[{"x":...,"y":...}],"label","color","fill","dashed","strokeWidth"}. Aim for 8–22 steps and NEVER emit just 1 axis arrow for a graph!`;
 
-function buildTutorSystemInstruction(toneRatio = 35): string {
+function buildTutorSystemInstruction(toneRatio = 35, boardUsageRatio = 35): string {
   const ratio = Number.isFinite(toneRatio) ? Math.max(0, Math.min(100, Math.round(toneRatio))) : 35;
+  const boardRatio = Number.isFinite(boardUsageRatio)
+    ? Math.max(0, Math.min(100, Math.round(boardUsageRatio)))
+    : 35;
   let toneGuidance: string;
   if (ratio <= 30) {
     toneGuidance =
@@ -127,7 +130,23 @@ function buildTutorSystemInstruction(toneRatio = 35): string {
     toneGuidance =
       `Explanation Style (${ratio}% Formal / ${100 - ratio}% Friendly): FORMAL ACADEMIC REGISTER. Use precise, syllabus-exact definitions, structured textbook phrasing, and rigorous exam terminology.`;
   }
-  return `${BASE_TUTOR_SYSTEM_INSTRUCTION}\n\n${toneGuidance}`;
+
+  let boardGuidance: string;
+  if (boardRatio === 0) {
+    boardGuidance =
+      'Whiteboard Usage Frequency (0% — OFF): Do NOT draw on the whiteboard unless the student explicitly asks to draw, sketch, or graph. Always set shouldDrawDiagram=false and omit "diagram".';
+  } else if (boardRatio <= 35) {
+    boardGuidance =
+      `Whiteboard Usage Frequency (${boardRatio}% — ONLY ESSENTIAL): Strongly prefer clean text and interactive widgets. Set shouldDrawDiagram=false by default for definitions, calculations, grammar, history, or general questions. Only draw when a diagram (geometry, curve plot, circuit, optics, anatomy) is genuinely indispensable.`;
+  } else if (boardRatio <= 70) {
+    boardGuidance =
+      `Whiteboard Usage Frequency (${boardRatio}% — BALANCED): Draw a diagram when visual intuition (graphs, geometry, forces, processes, trees, economic curves) clarifies the explanation noticeably better than prose alone; otherwise set shouldDrawDiagram=false.`;
+  } else {
+    boardGuidance =
+      `Whiteboard Usage Frequency (${boardRatio}% — VISUAL HEAVY): Frequently enrich explanations with detailed multi-layer whiteboard diagrams whenever spatial relationships, graphs, processes, or structures can be illustrated.`;
+  }
+
+  return `${BASE_TUTOR_SYSTEM_INSTRUCTION}\n\n${toneGuidance}\n\n${boardGuidance}`;
 }
 
 function extractJsonText(
@@ -1136,6 +1155,7 @@ async function startServer() {
         whiteboardImageBase64,
         attachments = [],
         autoDrawDiagrams = true,
+        boardUsageRatio,
         aiReliabilityMode = 'adaptive',
         toneRatio = 35,
       } = req.body ?? {};
@@ -1161,7 +1181,21 @@ async function startServer() {
           ? Math.max(0, Math.min(100, Math.round(toneRatio)))
           : 35;
       const toneBucket = resolvedTone <= 30 ? 'friendly' : resolvedTone <= 65 ? 'balanced' : 'formal';
-      const systemInstruction = buildTutorSystemInstruction(resolvedTone);
+      const resolvedBoardRatio =
+        typeof boardUsageRatio === 'number' && Number.isFinite(boardUsageRatio)
+          ? Math.max(0, Math.min(100, Math.round(boardUsageRatio)))
+          : autoDrawDiagrams === false
+            ? 0
+            : 35;
+      const boardBucket =
+        resolvedBoardRatio === 0
+          ? 'off'
+          : resolvedBoardRatio <= 35
+            ? 'essential'
+            : resolvedBoardRatio <= 70
+              ? 'balanced'
+              : 'visual';
+      const systemInstruction = buildTutorSystemInstruction(resolvedTone, resolvedBoardRatio);
 
       const resolvedSubject =
         typeof subject === 'string'
@@ -1221,11 +1255,18 @@ async function startServer() {
         }
       }
 
+      const boardPromptLine =
+        resolvedBoardRatio === 0
+          ? 'Whiteboard: OFF (set shouldDrawDiagram=false unless explicitly asked to draw, sketch, or graph).'
+          : resolvedBoardRatio <= 35
+            ? `Whiteboard: ONLY ESSENTIAL (${resolvedBoardRatio}% — default to shouldDrawDiagram=false for definitions, prose, grammar, or routine equations; draw ONLY if geometry/curve/circuit/anatomy genuinely requires a visual).`
+            : resolvedBoardRatio <= 70
+              ? `Whiteboard: BALANCED (${resolvedBoardRatio}% — draw when graphs, geometry, vectors, circuits, or anatomy clearly clarify; otherwise set shouldDrawDiagram=false).`
+              : `Whiteboard: VISUAL HEAVY (${resolvedBoardRatio}% — actively generate rich whiteboard drawings whenever geometry, plots, systems, or structures help visualize).`;
+
       const textPrompt = [
         `Session: ${typeof courseTitle === 'string' ? courseTitle : 'New Session'} (Subject hint: ${resolvedSubject}) · Syllabus: ${resolvedSyllabus}`,
-        autoDrawDiagrams
-          ? 'Whiteboard: USE SELECTIVELY (~75% ONLY when a graph, curve, geometry figure, vector sketch, circuit, anatomy diagram, or CS trace truly clarifies the concept — skip with shouldDrawDiagram=false for conversational replies, grammar, or pure text questions).'
-          : 'Whiteboard: ON DEMAND (draw only if explicitly asked to illustrate/graph/diagram).',
+        boardPromptLine,
         historySummary ? `Recent context:\n${historySummary}` : '',
         attachmentTextSnippets.length > 0 ? attachmentTextSnippets.join('\n\n') : '',
         `Student: ${prompt.trim()}`,
@@ -1241,7 +1282,7 @@ async function startServer() {
         (!Array.isArray(attachments) || attachments.length === 0);
 
       const cacheKey = canUseCache
-        ? `${resolvedSyllabus}|${toneBucket}|${matchedSubjectHint(resolvedSubject)}|${historySummary.slice(-160)}|${prompt.trim().toLowerCase()}`
+        ? `${resolvedSyllabus}|${toneBucket}|${boardBucket}|${matchedSubjectHint(resolvedSubject)}|${historySummary.slice(-160)}|${prompt.trim().toLowerCase()}`
         : '';
 
       function matchedSubjectHint(s: string) {
@@ -1293,15 +1334,25 @@ async function startServer() {
           parsed.sessionTitle = parsed.sessionTitle.trim().slice(0, 80);
         }
 
-        // Normalize AI diagram or supply a curated preset / concept schematic whenever referenced or needed
+        // Normalize AI diagram or supply a curated preset / concept schematic strictly respecting boardUsageRatio
         const explicitlyRequestedVisual = /\b(draw|illustrate|diagram|sketch|show me|graph|plot|parabola|cross[- ]section|anatom|visuali[sz]e|whiteboard)\b/i.test(
           prompt,
         );
-        const replyMentionsBoard = /\b(whiteboard|interactive board|on the board|diagram|sketch|plot|illustrat)\b/i.test(
+        const replyMentionsBoard = /\b(on the whiteboard|interactive board|on the board|look at the board|check the board)\b/i.test(
           String(parsed.replyMarkdown || ''),
         );
         const asksParabola = /\b(parabola|quadratic)\b/i.test(prompt);
-        let normalized = parsed.diagram ? normalizeDiagramSpec(parsed.diagram) : null;
+
+        if (resolvedBoardRatio === 0 && !explicitlyRequestedVisual) {
+          parsed.shouldDrawDiagram = false;
+          delete parsed.diagram;
+        }
+
+        const aiWantsBoard = Boolean(parsed.shouldDrawDiagram);
+        let normalized =
+          (aiWantsBoard || explicitlyRequestedVisual || replyMentionsBoard) && parsed.diagram
+            ? normalizeDiagramSpec(parsed.diagram)
+            : null;
         const missingParabolaCurve =
           asksParabola &&
           normalized &&
@@ -1309,24 +1360,20 @@ async function startServer() {
 
         const needsVisualFallback =
           !normalized || !isRichDiagram(normalized) || missingParabolaCurve;
-        const shouldProvideBoard =
-          Boolean(parsed.shouldDrawDiagram) ||
+        const allowAutoVisualFallback =
           explicitlyRequestedVisual ||
-          replyMentionsBoard;
+          replyMentionsBoard ||
+          (resolvedBoardRatio > 45 && aiWantsBoard);
 
-        if (needsVisualFallback && shouldProvideBoard) {
+        if (needsVisualFallback && (aiWantsBoard || explicitlyRequestedVisual || replyMentionsBoard)) {
           const presetFallback = pickFallbackPresetForPrompt(
             `${prompt} ${String(parsed.sessionTitle || '')}`,
             matchedSubject,
           );
-          if (presetFallback) {
+          if (presetFallback && (resolvedBoardRatio > 25 || explicitlyRequestedVisual || replyMentionsBoard)) {
             normalized = normalizeDiagramSpec(presetFallback);
             parsed.shouldDrawDiagram = true;
-          } else if (
-            Boolean(parsed.shouldDrawDiagram) ||
-            explicitlyRequestedVisual ||
-            replyMentionsBoard
-          ) {
+          } else if (allowAutoVisualFallback) {
             normalized = normalizeDiagramSpec(
               buildConceptSchematicDiagram({
                 title: String(parsed.sessionTitle || courseTitle || matchedSubject),
@@ -1338,6 +1385,8 @@ async function startServer() {
               }),
             );
             parsed.shouldDrawDiagram = true;
+          } else {
+            normalized = null;
           }
         }
         if (normalized && normalized.steps.length >= 2) {
@@ -1740,6 +1789,43 @@ async function startServer() {
       const { status, message } = parseApiError(error);
       return res.status(status).json({ error: message });
     }
+  });
+
+  const resolveApkPath = (): string | null => {
+    const candidates = [
+      path.resolve(process.cwd(), 'apk', 'Epique-Study-Studio.apk'),
+      path.resolve(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
+  app.get('/api/download/apk/status', (_req, res) => {
+    const apkPath = resolveApkPath();
+    if (!apkPath) {
+      return res.json({ available: false });
+    }
+    const stat = fs.statSync(apkPath);
+    return res.json({
+      available: true,
+      filename: 'Epique-Study-Studio.apk',
+      sizeBytes: stat.size,
+    });
+  });
+
+  app.get('/api/download/apk', (_req, res) => {
+    const apkPath = resolveApkPath();
+    if (!apkPath) {
+      return res.status(404).json({ error: 'Android APK has not been built yet.' });
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="Epique-Study-Studio.apk"');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(apkPath);
   });
 
   app.use('/api', (_req, res) => {

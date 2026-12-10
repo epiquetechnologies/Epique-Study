@@ -116,3 +116,148 @@ export function cleanTextForSpeech(markdown: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Formats a timestamp as a local calendar key 'YYYY-MM-DD'.
+ */
+export function getLocalDateKey(nowMs: number = Date.now()): string {
+  const d = new Date(nowMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function parseUtcDayIndex(dateKey?: string): number | null {
+  if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) return null;
+  return Math.floor(Date.UTC(y, m - 1, d) / 86400000);
+}
+
+/**
+ * Updates daily streak count reliably based on calendar day difference.
+ * - First study action: sets streak to max(1, prevStreak).
+ * - Same day: keeps current streak (>= 1).
+ * - Next consecutive day: increments streak by 1.
+ * - Missed 1+ full days: resets streak to 1 for today's study session.
+ */
+export function computeUpdatedStreak(
+  prevStreak: number,
+  lastStreakDate?: string,
+  nowMs: number = Date.now(),
+): { streakDays: number; lastStreakDate: string; incremented: boolean } {
+  const todayKey = getLocalDateKey(nowMs);
+  const todayIdx = parseUtcDayIndex(todayKey)!;
+  const lastIdx = parseUtcDayIndex(lastStreakDate);
+  const safePrev = Math.max(0, Math.round(prevStreak || 0));
+
+  if (lastIdx === null) {
+    return {
+      streakDays: Math.max(1, safePrev),
+      lastStreakDate: todayKey,
+      incremented: true,
+    };
+  }
+
+  const diff = todayIdx - lastIdx;
+  if (diff === 0) {
+    return {
+      streakDays: Math.max(1, safePrev),
+      lastStreakDate: todayKey,
+      incremented: false,
+    };
+  }
+  if (diff === 1) {
+    return {
+      streakDays: Math.max(1, safePrev) + 1,
+      lastStreakDate: todayKey,
+      incremented: true,
+    };
+  }
+  if (diff < 0) {
+    return {
+      streakDays: Math.max(1, safePrev),
+      lastStreakDate: lastStreakDate!,
+      incremented: false,
+    };
+  }
+  return {
+    streakDays: 1,
+    lastStreakDate: todayKey,
+    incremented: true,
+  };
+}
+
+/**
+ * Returns the active display streak (returns 0 if a full day has been missed without studying).
+ */
+export function getEffectiveStreakDays(
+  streakDays: number,
+  lastStreakDate?: string,
+  nowMs: number = Date.now(),
+): number {
+  const safeStreak = Math.max(0, Math.round(streakDays || 0));
+  if (!lastStreakDate) return safeStreak;
+  const todayIdx = parseUtcDayIndex(getLocalDateKey(nowMs))!;
+  const lastIdx = parseUtcDayIndex(lastStreakDate);
+  if (lastIdx === null) return safeStreak;
+  const diff = todayIdx - lastIdx;
+  if (diff > 1) return 0;
+  return safeStreak;
+}
+
+/**
+ * Keeps a deduplicated window of the 7 most recent study dates ('YYYY-MM-DD').
+ */
+export function mergeWeeklyStudyDays(
+  prevDays: string[] | undefined,
+  nowMs: number = Date.now(),
+): string[] {
+  const todayKey = getLocalDateKey(nowMs);
+  const todayIdx = parseUtcDayIndex(todayKey)!;
+  const valid = (Array.isArray(prevDays) ? prevDays : []).filter((d) => {
+    const idx = parseUtcDayIndex(d);
+    return idx !== null && todayIdx - idx >= 0 && todayIdx - idx < 14;
+  });
+  const set = new Set([...valid, todayKey]);
+  return Array.from(set).sort().slice(-7);
+}
+
+/**
+ * Maps weekly study activity onto Monday..Sunday slots for the current week.
+ */
+export function getCurrentWeekActivity(
+  weeklyStudyDays: string[] | undefined,
+  streakDays: number,
+  lastStreakDate?: string,
+  nowMs: number = Date.now(),
+): boolean[] {
+  const d = new Date(nowMs);
+  const dayOfWeek = (d.getDay() + 6) % 7; // 0 = Mon .. 6 = Sun
+  const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dayOfWeek);
+  const weekKeys = Array.from({ length: 7 }, (_, i) =>
+    getLocalDateKey(
+      new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i).getTime(),
+    ),
+  );
+
+  if (Array.isArray(weeklyStudyDays) && weeklyStudyDays.length > 0) {
+    const studiedSet = new Set(weeklyStudyDays);
+    if (lastStreakDate) studiedSet.add(lastStreakDate);
+    return weekKeys.map((k) => studiedSet.has(k));
+  }
+
+  const effective = getEffectiveStreakDays(streakDays, lastStreakDate, nowMs);
+  if (effective <= 0) return weekKeys.map(() => false);
+
+  const anchorKey = lastStreakDate || getLocalDateKey(nowMs);
+  const anchorIdx = parseUtcDayIndex(anchorKey);
+  if (anchorIdx === null) return weekKeys.map((_, i) => i < Math.min(7, effective));
+
+  return weekKeys.map((wk) => {
+    const wkIdx = parseUtcDayIndex(wk)!;
+    const delta = anchorIdx - wkIdx;
+    return delta >= 0 && delta < Math.min(7, effective);
+  });
+}
+

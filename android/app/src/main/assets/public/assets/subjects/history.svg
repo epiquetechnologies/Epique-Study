@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none">
+  <rect width="800" height="600" fill="#F3EFE8"/>
+  <circle cx="590" cy="180" r="145" fill="#E6DEC8"/>
+  <path d="M120 470H680" stroke="#2D2926" stroke-width="4"/>
+  <!-- Stylized Great Zimbabwe Dry-Stone Chevron Tower & Sun -->
+  <path d="M190 470L210 290H365L385 470H190Z" fill="#2D2926"/>
+  <path d="M204 335L234 315L264 335L294 315L324 335L354 315" stroke="#F3EFE8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M201 375L231 355L261 375L291 355L321 375L351 355" stroke="#D2B48C" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="440" y="210" width="190" height="260" rx="18" fill="#FAF7F2" stroke="#2D2926" stroke-width="4"/>
+  <circle cx="535" cy="300" r="46" stroke="#9A6B32" stroke-width="5"/>
+  <path d="M535 240V360M475 300H595" stroke="#9A6B32" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M476 392H594M476 418H560" stroke="#2D2926" stroke-width="5" stroke-linecap="round"/>
+</svg>

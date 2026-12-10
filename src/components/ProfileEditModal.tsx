@@ -1,15 +1,16 @@
-import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
+  Camera,
   Check,
   Copy,
-  GraduationCap,
-  Sparkles,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
 import type { SyllabusBoard, UserProfile } from '../types/study';
 import { generateScholarAccountId, updateUserProfileFields } from '../firebase';
+import { compressProfilePhoto, isImageAvatar } from '../utils/avatar';
 
 interface ProfileEditModalProps {
   currentUser: UserProfile;
@@ -18,28 +19,33 @@ interface ProfileEditModalProps {
   onProfileUpdated: (updated: Partial<UserProfile>) => void;
 }
 
-const AVATAR_PRESETS = [
-  '🎓',
-  '🔬',
-  '📐',
-  '💻',
-  '📚',
-  '🏛️',
-  '🧪',
-  '🌍',
-];
-
 const AVAILABLE_INTERESTS = [
   'Mathematics',
+  'Further Mathematics',
   'Physics',
   'Chemistry',
   'Biology',
   'Computer Science',
-  'Literature',
+  'Geography',
   'History',
   'Economics',
-  'Geography',
   'Accounting',
+  'Business Studies',
+  'Literature in English',
+  'English Language',
+  'Combined Science',
+  'Agriculture',
+  'Design & Technology',
+  'Sociology',
+  'Psychology',
+  'Law',
+  'Government & Politics',
+  'Philosophy',
+  'Art & Design',
+  'Music',
+  'French',
+  'Spanish',
+  'Shona & Ndebele Studies',
 ];
 
 export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
@@ -53,19 +59,31 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   const [targetExam, setTargetExam] = useState<SyllabusBoard>(
     currentUser.targetExam || 'ZIMSEC',
   );
-  const [interests, setInterests] = useState<string[]>(currentUser.interests || ['Mathematics']);
-  const [avatarEmoji, setAvatarEmoji] = useState(
-    currentUser.avatarUrl && currentUser.avatarUrl.length <= 4 ? currentUser.avatarUrl : '🎓',
+  const [interests, setInterests] = useState<string[]>(currentUser.interests || []);
+  const [avatarUrl, setAvatarUrl] = useState<string>(
+    isImageAvatar(currentUser.avatarUrl) ? currentUser.avatarUrl! : '',
   );
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setDisplayName(currentUser.displayName || '');
+    setBio(currentUser.bio || '');
+    setTargetExam(currentUser.targetExam || 'ZIMSEC');
+    setInterests(Array.isArray(currentUser.interests) ? currentUser.interests : []);
+    setAvatarUrl(isImageAvatar(currentUser.avatarUrl) ? currentUser.avatarUrl! : '');
+    setPhotoError(null);
+  }, [isOpen, currentUser]);
 
   if (!isOpen) return null;
 
   const accountId = currentUser.accountId || generateScholarAccountId(currentUser.uid);
 
   const handleCopyId = () => {
-    navigator.clipboard.writeText(accountId);
+    navigator.clipboard.writeText(accountId).catch(() => {});
     setCopiedId(true);
     setTimeout(() => setCopiedId(false), 2000);
   };
@@ -74,8 +92,21 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
     if (interests.includes(subject)) {
       setInterests((prev) => prev.filter((s) => s !== subject));
     } else {
-      if (interests.length >= 6) return;
+      if (interests.length >= 10) return;
       setInterests((prev) => [...prev, subject]);
+    }
+  };
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError(null);
+    try {
+      const compressed = await compressProfilePhoto(file, 220, 0.8, 90000);
+      setAvatarUrl(compressed);
+    } catch (err) {
+      setPhotoError(err instanceof Error ? err.message : 'Could not process image.');
     }
   };
 
@@ -89,18 +120,22 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
         displayName: displayName.trim().slice(0, 80),
         bio: bio.trim().slice(0, 300),
         targetExam,
-        interests,
-        avatarUrl: avatarEmoji,
+        interests: interests.slice(0, 10),
+        avatarUrl: avatarUrl || '',
       };
 
       if (!currentUser.isGuest && currentUser.uid) {
         await updateUserProfileFields(currentUser.uid, updates);
       }
 
-      onProfileUpdated(updates);
+      onProfileUpdated({
+        ...updates,
+        avatarUrl: avatarUrl || undefined,
+      });
       onClose();
     } catch (err) {
       console.error('Failed to update profile:', err);
+      setPhotoError('Unable to save profile changes right now.');
     } finally {
       setSaving(false);
     }
@@ -157,24 +192,52 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
-          {/* Avatar Presets */}
-          <div>
-            <label className="block text-xs font-bold mb-1.5">Scholar Badge</label>
-            <div className="flex items-center gap-2 flex-wrap">
-              {AVATAR_PRESETS.map((emoji) => (
+          {/* Profile Photo Upload + Monochrome Icon Placeholder */}
+          <div className="flex items-center gap-3.5 p-3 rounded-[20px] bg-[#F4F4F6] dark:bg-[#222227]">
+            <div className="w-14 h-14 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center overflow-hidden shrink-0">
+              {isImageAvatar(avatarUrl) ? (
+                <img
+                  src={avatarUrl}
+                  alt={displayName || 'Profile preview'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <User className="w-6 h-6" />
+              )}
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-neutral-950 dark:text-white">Profile Photo</p>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                Upload a photo or keep the minimalist scholar icon
+              </p>
+              <div className="flex items-center gap-2 mt-2 flex-wrap">
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoSelect}
+                  className="hidden"
+                />
                 <button
                   type="button"
-                  key={emoji}
-                  onClick={() => setAvatarEmoji(emoji)}
-                  className={`w-10 h-10 rounded-2xl text-lg flex items-center justify-center transition-all ${
-                    avatarEmoji === emoji
-                      ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D] scale-105 shadow-xs'
-                      : 'bg-[#F4F4F6] dark:bg-[#222227] hover:opacity-85'
-                  }`}
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-[11px] font-semibold hover:opacity-90"
                 >
-                  {emoji}
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{isImageAvatar(avatarUrl) ? 'Change Photo' : 'Upload Photo'}</span>
                 </button>
-              ))}
+                {isImageAvatar(avatarUrl) && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl('')}
+                    className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-300 px-3 py-1.5 text-[11px] font-semibold hover:text-red-600"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
+              {photoError && <p className="text-[11px] text-red-500 mt-1.5">{photoError}</p>}
             </div>
           </div>
 
@@ -218,12 +281,17 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
             />
           </div>
 
-          {/* Subject Interests Tags */}
+          {/* Expanded Subject Interests Tags */}
           <div>
-            <label className="block text-xs font-bold mb-1.5">
-              Subject Focus Areas (Pick up to 6)
-            </label>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-bold">
+                Subject Focus Areas (Pick up to 10)
+              </label>
+              <span className="text-[11px] font-digits text-neutral-500 dark:text-neutral-400">
+                {interests.length}/10 selected
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto no-scrollbar pr-0.5">
               {AVAILABLE_INTERESTS.map((sub) => {
                 const isSelected = interests.includes(sub);
                 return (

@@ -12,13 +12,17 @@ import {
   Pencil,
   Trash2,
   TrendingUp,
+  User as UserIcon,
 } from 'lucide-react';
 import type { Course, HighlightNote, UserProfile } from '../types/study';
 import { generateScholarAccountId } from '../firebase';
 import {
   calculateXpTrajectory,
   forecastCourseReview,
+  getCurrentWeekActivity,
+  getEffectiveStreakDays,
 } from '../utils/analytics';
+import { isImageAvatar } from '../utils/avatar';
 
 interface AnalyticsProfileViewProps {
   profile: UserProfile;
@@ -102,9 +106,14 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
     [courses, selectedSubject],
   );
 
+  const effectiveStreakDays = useMemo(
+    () => getEffectiveStreakDays(profile.streakDays, profile.lastStreakDate),
+    [profile.streakDays, profile.lastStreakDate],
+  );
+
   const trajectory = useMemo(
-    () => calculateXpTrajectory(profile.xp, profile.streakDays, profile.studyMinutes),
-    [profile.xp, profile.streakDays, profile.studyMinutes],
+    () => calculateXpTrajectory(profile.xp, effectiveStreakDays, profile.studyMinutes),
+    [profile.xp, effectiveStreakDays, profile.studyMinutes],
   );
   const forecasts = useMemo(
     () => forecastCourseReview(scopedCourses),
@@ -161,7 +170,15 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
       ? projectedPoints[focusedDayIdx]
       : projectedPoints[projectedPoints.length - 1];
 
-  const streakDaysFilled = Math.min(7, Math.max(0, profile.streakDays));
+  const weekActivity = useMemo(
+    () =>
+      getCurrentWeekActivity(
+        profile.weeklyStudyDays,
+        effectiveStreakDays,
+        profile.lastStreakDate,
+      ),
+    [profile.weeklyStudyDays, effectiveStreakDays, profile.lastStreakDate],
+  );
   const weekLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
   const copyExcerpt = async (id: string, text: string) => {
@@ -185,10 +202,16 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
       {/* Compact Profile Identity Card */}
       <section className="rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.045)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center text-xl font-bold shrink-0">
-            {profile.avatarUrl && profile.avatarUrl.length <= 4
-              ? profile.avatarUrl
-              : profile.displayName.charAt(0).toUpperCase()}
+          <div className="w-12 h-12 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center overflow-hidden shrink-0">
+            {isImageAvatar(profile.avatarUrl) ? (
+              <img
+                src={profile.avatarUrl}
+                alt={profile.displayName}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <UserIcon className="w-5 h-5" />
+            )}
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
@@ -216,8 +239,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
               })()}
             </div>
             <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-              {profile.targetExam ? `${profile.targetExam} Scholar` : 'General Scholar'} •{' '}
-              {profile.isGuest ? 'Guest Beta Preview · Local Sync' : 'Google Synced · Cloud Active'}
+              {profile.targetExam ? `${profile.targetExam} Scholar` : 'Scholar'}
             </p>
             {profile.bio && (
               <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1 line-clamp-1 italic">
@@ -271,7 +293,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
       <section className="grid grid-cols-3 gap-2.5 sm:gap-3">
         {[
           { label: 'Total XP', value: profile.xp.toLocaleString() },
-          { label: 'Streak', value: `${profile.streakDays}d` },
+          { label: 'Streak', value: `${effectiveStreakDays}d` },
           { label: 'Study Time', value: `${profile.studyMinutes}m` },
         ].map((stat) => (
           <div
@@ -305,7 +327,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                 XP Pace & Study Streak
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits truncate">
-                7-day target {trajectory[trajectory.length - 1]?.projectedXp.toLocaleString() ?? 0} XP · {profile.streakDays}d streak · {forecasts.length} topics
+                7-day target {trajectory[trajectory.length - 1]?.projectedXp.toLocaleString() ?? 0} XP · {effectiveStreakDays}d streak · {forecasts.length} topics
               </p>
             </div>
           </div>
@@ -332,7 +354,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                     <div className="inline-flex items-center gap-1.5">
                       <Flame className="w-4 h-4 text-neutral-950 dark:text-white" />
                       <span className="text-sm font-bold font-digits text-neutral-950 dark:text-white">
-                        {profile.streakDays}d
+                        {effectiveStreakDays}d
                       </span>
                       <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
                         streak
@@ -341,11 +363,11 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
 
                     <div className="flex items-center gap-1" aria-label="7-day streak activity">
                       {weekLabels.map((day, idx) => {
-                        const lit = idx < streakDaysFilled;
+                        const lit = Boolean(weekActivity[idx]);
                         return (
                           <span
                             key={`${day}-${idx}`}
-                            title={`Day ${idx + 1}`}
+                            title={`${day} ${lit ? '— studied' : ''}`}
                             className={`w-5 h-5 rounded-full text-[9px] font-bold font-digits inline-flex items-center justify-center transition-colors ${
                               lit
                                 ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'

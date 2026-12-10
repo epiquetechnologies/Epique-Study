@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" fill="none">
+  <rect width="800" height="600" fill="#F2F1EE"/>
+  <rect x="150" y="110" width="500" height="380" rx="28" fill="#FFFFFF" stroke="#18181B" stroke-width="3.5"/>
+  <path d="M235 190H465M235 234H545M235 278H510M235 322H420" stroke="#18181B" stroke-width="6" stroke-linecap="round"/>
+  <path d="M235 376H555M235 412H480" stroke="#A1A1AA" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- Minimalist Fountain Nib / Editorial Feather -->
+  <path d="M595 142C550 164 510 212 490 278L532 292C570 245 595 195 595 142Z" fill="#18181B"/>
+  <path d="M490 278L468 320L532 292" stroke="#18181B" stroke-width="4" stroke-linejoin="round" fill="#D4D4D8"/>
+  <circle cx="508" cy="264" r="7" fill="#FFFFFF"/>
+</svg>

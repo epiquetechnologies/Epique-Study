@@ -309,6 +309,8 @@ export interface UserProfile {
   themePreference: ThemeMode;
   xp: number;
   streakDays: number;
+  lastStreakDate?: string;
+  weeklyStudyDays?: string[];
   studyMinutes: number;
   masteryAvg?: number;
   betaUnlocked?: boolean;
@@ -327,6 +329,7 @@ export interface ScholarDirectoryEntry {
   avatarUrl?: string;
   bio?: string;
   targetExam?: SyllabusBoard;
+  interests?: string[];
   xp: number;
   streakDays: number;
   isOnline?: boolean;
@@ -511,6 +514,7 @@ export interface AppSettings {
   editorialSerif: boolean;
   autoSpeak: boolean;
   autoDrawDiagrams: boolean;
+  boardUsageRatio?: number;
   autoCacheOffline: boolean;
   voiceRate: number;
   ttsProvider: TtsProvider;

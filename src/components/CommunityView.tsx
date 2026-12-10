@@ -38,6 +38,7 @@ import {
   Square,
   Star,
   Trash2,
+  User as UserIcon,
   UserMinus,
   UserPlus,
   Users,
@@ -66,7 +67,9 @@ import {
   deleteStudyGroup,
   editConversationMessage,
   fetchPublicStudyGroups,
+  findScholarsWithSimilarInterests,
   generateScholarAccountId,
+  type InterestMatchScholar,
   joinPublicStudyGroup,
   removeFriendFromFirestore,
   removeOrLeaveStudyGroup,
@@ -91,6 +94,7 @@ import {
   getConversationMessagesOffline,
   getFriendsOffline,
 } from '../utils/offlineDb';
+import { isImageAvatar } from '../utils/avatar';
 import { MarkdownMath } from './MarkdownMath';
 import { SUBJECTS, SYLLABUS_BOARDS } from './HomeView';
 
@@ -252,6 +256,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const [presenceMap, setPresenceMap] = useState<
     Record<string, { isOnline: boolean; lastSeen?: number; avatarUrl?: string; displayName?: string }>
   >({});
+  const [interestMatches, setInterestMatches] = useState<InterestMatchScholar[]>([]);
+  const [loadingInterestMatches, setLoadingInterestMatches] = useState(false);
+  const [selectedInterestFilter, setSelectedInterestFilter] = useState<string | null>(null);
+  const [sentRequestUids, setSentRequestUids] = useState<Set<string>>(() => new Set());
 
   // Public Group Search & Join
   const [publicGroupQuery, setPublicGroupQuery] = useState('');
@@ -576,6 +584,44 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     };
   }, [isAuthSynced, currentUser.uid, friends, conversations, activeConversation]);
 
+  // 2c. Privacy-safe study partner discovery by overlapping interests
+  useEffect(() => {
+    if (!isAuthSynced || activeTab !== 'friends') return;
+    const myInterests = currentUser.interests || [];
+    if (myInterests.length === 0) {
+      setInterestMatches([]);
+      return;
+    }
+    let active = true;
+    setLoadingInterestMatches(true);
+    findScholarsWithSimilarInterests(myInterests, currentUser.uid)
+      .then((matches) => {
+        if (active) setInterestMatches(matches);
+      })
+      .catch(() => {
+        if (active) setInterestMatches([]);
+      })
+      .finally(() => {
+        if (active) setLoadingInterestMatches(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthSynced, activeTab, currentUser.uid, currentUser.interests]);
+
+  const friendUidSet = useMemo(() => new Set(friends.map((f) => f.friendUid)), [friends]);
+  const visibleInterestMatches = useMemo(() => {
+    return interestMatches.filter((m) => {
+      if (friendUidSet.has(m.scholar.uid)) return false;
+      if (selectedInterestFilter) {
+        return m.sharedInterests.some(
+          (s) => s.toLowerCase() === selectedInterestFilter.toLowerCase(),
+        );
+      }
+      return true;
+    });
+  }, [interestMatches, friendUidSet, selectedInterestFilter]);
+
   // Resolve clean display title & avatar for any conversation
   const getConversationMeta = (conv: Conversation) => {
     const isGroup = conv.type === 'group';
@@ -583,8 +629,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       return {
         isGroup: true,
         title: conv.name || 'Study Circle',
-        avatarUrl: conv.avatarUrl,
-        initials: (conv.name || 'SC').slice(0, 2).toUpperCase(),
+        avatarUrl: isImageAvatar(conv.avatarUrl) ? conv.avatarUrl : undefined,
         isOnline: false,
         lastSeen: undefined as number | undefined,
       };
@@ -595,11 +640,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     const live = otherUid ? presenceMap[otherUid] : undefined;
     const title =
       live?.displayName || other?.displayName || friendRec?.friendName || conv.name || 'Study Partner';
+    const candidateAvatar = live?.avatarUrl || other?.avatarUrl || friendRec?.friendAvatarUrl;
     return {
       isGroup: false,
       title,
-      avatarUrl: live?.avatarUrl || other?.avatarUrl || friendRec?.friendAvatarUrl,
-      initials: title.slice(0, 2).toUpperCase(),
+      avatarUrl: isImageAvatar(candidateAvatar) ? candidateAvatar : undefined,
       isOnline: Boolean(live ? live.isOnline : (other?.isOnline ?? friendRec?.isOnline)),
       lastSeen: live?.lastSeen ?? other?.lastSeen ?? friendRec?.lastSeen,
     };
@@ -702,6 +747,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     try {
       const res = await sendFriendRequest(currentUser, targetScholar.accountId);
       setActionSuccess(res.message);
+      setSentRequestUids((prev) => new Set(prev).add(targetScholar.uid));
       setFoundScholars((prev) => prev.filter((s) => s.uid !== targetScholar.uid));
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
@@ -1479,7 +1525,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       }`}
                     >
                       <div className="relative w-11 h-11 rounded-2xl overflow-hidden bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center font-bold text-xs shrink-0">
-                        {meta.avatarUrl ? (
+                        {isImageAvatar(meta.avatarUrl) ? (
                           <img
                             src={meta.avatarUrl}
                             alt={meta.title}
@@ -1488,7 +1534,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         ) : meta.isGroup ? (
                           <Users className="w-5 h-5" />
                         ) : (
-                          meta.initials
+                          <UserIcon className="w-5 h-5" />
                         )}
                         {!meta.isGroup && meta.isOnline && (
                           <span className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#16161A]" />
@@ -1594,15 +1640,15 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       className="p-2.5 rounded-[16px] bg-white dark:bg-[#16161A] flex items-center justify-between gap-2 shadow-xs"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="relative w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
-                          {scholar.avatarUrl && scholar.avatarUrl.startsWith('http') ? (
+                        <div className="relative w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0 overflow-hidden">
+                          {isImageAvatar(scholar.avatarUrl) ? (
                             <img
                               src={scholar.avatarUrl}
                               alt={scholar.displayName}
                               className="w-full h-full object-cover"
                             />
                           ) : (
-                            scholar.displayName.slice(0, 2).toUpperCase()
+                            <UserIcon className="w-4 h-4" />
                           )}
                           <span
                             className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-[#16161A] ${
@@ -1629,6 +1675,157 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+
+            {/* Privacy-Safe Similar Study Interests Discovery */}
+            <div className="p-3.5 rounded-[20px] bg-[#F4F4F6]/80 dark:bg-[#222227]/75 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-neutral-950 dark:text-white inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Similar Study Interests</span>
+                </span>
+                <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                  Shared subjects only
+                </span>
+              </div>
+
+              {!(currentUser.interests && currentUser.interests.length > 0) ? (
+                <div className="p-3 rounded-[16px] bg-white dark:bg-[#16161A] flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug">
+                    Select study subjects in your profile to privately discover peers studying similar topics.
+                  </p>
+                  {onOpenProfileEdit && (
+                    <button
+                      type="button"
+                      onClick={onOpenProfileEdit}
+                      className="px-3 py-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] text-[11px] font-semibold shrink-0"
+                    >
+                      Select
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInterestFilter(null)}
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-semibold shrink-0 transition-colors ${
+                        selectedInterestFilter === null
+                          ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                          : 'bg-white dark:bg-[#16161A] text-neutral-600 dark:text-neutral-300'
+                      }`}
+                    >
+                      All Matches
+                    </button>
+                    {currentUser.interests.map((topic) => {
+                      const activeFilter =
+                        selectedInterestFilter?.toLowerCase() === topic.toLowerCase();
+                      return (
+                        <button
+                          key={topic}
+                          type="button"
+                          onClick={() =>
+                            setSelectedInterestFilter(activeFilter ? null : topic)
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-semibold shrink-0 transition-colors ${
+                            activeFilter
+                              ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                              : 'bg-white dark:bg-[#16161A] text-neutral-600 dark:text-neutral-300'
+                          }`}
+                        >
+                          {topic}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {loadingInterestMatches ? (
+                    <p className="py-3 text-center text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Matching shared subjects...
+                    </p>
+                  ) : visibleInterestMatches.length === 0 ? (
+                    <p className="py-3 text-center text-[11px] text-neutral-500 dark:text-neutral-400">
+                      No new matches for this subject filter yet.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {visibleInterestMatches.map(({ scholar, sharedInterests }) => {
+                        const alreadySent = sentRequestUids.has(scholar.uid);
+                        return (
+                          <div
+                            key={scholar.uid}
+                            className="p-2.5 rounded-[16px] bg-white dark:bg-[#16161A] flex items-center justify-between gap-2 shadow-xs"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="relative w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0 overflow-hidden">
+                                {isImageAvatar(scholar.avatarUrl) ? (
+                                  <img
+                                    src={scholar.avatarUrl}
+                                    alt={scholar.displayName}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <UserIcon className="w-4 h-4" />
+                                )}
+                                <span
+                                  className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-[#16161A] ${
+                                    scholar.isOnline ? 'bg-emerald-500' : 'bg-neutral-400'
+                                  }`}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-bold text-xs truncate text-neutral-950 dark:text-white">
+                                  {scholar.displayName}
+                                </div>
+                                <div className="text-[10px] font-digits text-neutral-500 truncate">
+                                  {scholar.accountId}
+                                  {scholar.targetExam ? ` · ${scholar.targetExam}` : ''}
+                                </div>
+                                <div className="flex flex-wrap gap-1 mt-1">
+                                  {sharedInterests.slice(0, 3).map((subj) => (
+                                    <span
+                                      key={subj}
+                                      className="px-2 py-0.5 rounded-full bg-[#F4F4F6] dark:bg-[#222227] text-[9px] font-semibold text-neutral-700 dark:text-neutral-200"
+                                    >
+                                      {subj}
+                                    </span>
+                                  ))}
+                                  {sharedInterests.length > 3 && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-[#F4F4F6] dark:bg-[#222227] text-[9px] font-digits text-neutral-500">
+                                      +{sharedInterests.length - 3}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={alreadySent}
+                              onClick={() => handleSendFriendRequest(scholar)}
+                              className={`px-3 py-1.5 text-[11px] font-semibold rounded-full shrink-0 inline-flex items-center gap-1 ${
+                                alreadySent
+                                  ? 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-500 cursor-default'
+                                  : 'bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D]'
+                              }`}
+                            >
+                              {alreadySent ? (
+                                <>
+                                  <Check className="w-3 h-3" />
+                                  <span>Sent</span>
+                                </>
+                              ) : (
+                                <span>Add</span>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -1693,15 +1890,15 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                     className="p-2.5 rounded-[18px] bg-[#F4F4F6]/65 dark:bg-[#222227]/60 flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="relative w-9 h-9 rounded-full bg-white dark:bg-[#16161A] font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
-                        {resolvedAvatar ? (
+                      <div className="relative w-9 h-9 rounded-full bg-white dark:bg-[#16161A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0 overflow-hidden">
+                        {isImageAvatar(resolvedAvatar) ? (
                           <img
                             src={resolvedAvatar}
                             alt={friend.friendName}
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          friend.friendName.slice(0, 2).toUpperCase()
+                          <UserIcon className="w-4 h-4" />
                         )}
                         <span
                           className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-[#16161A] ${
@@ -1820,7 +2017,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div className="w-10 h-10 rounded-2xl overflow-hidden bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center shrink-0 font-bold text-xs">
-                          {group.avatarUrl ? (
+                          {isImageAvatar(group.avatarUrl) ? (
                             <img
                               src={group.avatarUrl}
                               alt={group.name}
@@ -1936,7 +2133,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                   }`}
                 >
                   <div className="relative w-10 h-10 rounded-2xl overflow-hidden bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center font-bold text-xs shrink-0">
-                    {activeConvMeta.avatarUrl ? (
+                    {isImageAvatar(activeConvMeta.avatarUrl) ? (
                       <img
                         src={activeConvMeta.avatarUrl}
                         alt={activeConvMeta.title}
@@ -1945,7 +2142,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                     ) : activeConvMeta.isGroup ? (
                       <Users className="w-5 h-5" />
                     ) : (
-                      activeConvMeta.initials
+                      <UserIcon className="w-5 h-5" />
                     )}
                     {!activeConvMeta.isGroup && activeConvMeta.isOnline && (
                       <span className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#16161A]" />
@@ -3265,11 +3462,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         className="p-2.5 rounded-2xl bg-[#F4F4F6]/70 dark:bg-[#222227]/70 flex items-center justify-between gap-2"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="relative w-8 h-8 rounded-full bg-white dark:bg-[#16161A] font-bold text-xs flex items-center justify-center shrink-0 overflow-hidden">
-                            {memberAvatar && memberAvatar.length > 4 ? (
+                          <div className="relative w-8 h-8 rounded-full bg-white dark:bg-[#16161A] text-neutral-600 dark:text-neutral-300 flex items-center justify-center shrink-0 overflow-hidden">
+                            {isImageAvatar(memberAvatar) ? (
                               <img src={memberAvatar} alt={name} className="w-full h-full object-cover" />
                             ) : (
-                              name.slice(0, 2).toUpperCase()
+                              <UserIcon className="w-4 h-4" />
                             )}
                             <span
                               className={`absolute bottom-0 right-0 w-2 h-2 rounded-full ring-2 ring-[#F4F4F6] dark:ring-[#222227] ${

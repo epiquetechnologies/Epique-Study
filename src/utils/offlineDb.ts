@@ -441,6 +441,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorialSerif: false,
   autoSpeak: false,
   autoDrawDiagrams: true,
+  boardUsageRatio: 35,
   autoCacheOffline: true,
   voiceRate: 1.0,
   ttsProvider: 'gemini',

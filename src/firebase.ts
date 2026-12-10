@@ -237,6 +237,10 @@ export async function fetchUserProfileFromFirestore(uid: string): Promise<UserPr
       themePreference: data.themePreference === 'dark' ? 'dark' : 'light',
       xp: Number(data.xp ?? 0),
       streakDays: Number(data.streakDays ?? 0),
+      lastStreakDate: typeof data.lastStreakDate === 'string' ? data.lastStreakDate : undefined,
+      weeklyStudyDays: Array.isArray(data.weeklyStudyDays)
+        ? data.weeklyStudyDays.map(String)
+        : undefined,
       studyMinutes: Number(data.studyMinutes ?? 0),
       betaUnlocked: typeof data.betaUnlocked === 'boolean' ? data.betaUnlocked : undefined,
       betaCodeHash: typeof data.betaCodeHash === 'string' ? data.betaCodeHash : undefined,
@@ -261,12 +265,17 @@ export async function upsertUserProfileInFirestore(
       const ref = doc(db, 'users', uid);
       const snap = await getDoc(ref);
       const safeName = (profile.displayName?.trim() || 'Scholar').slice(0, 80);
-      const safeAvatar = (profile.avatarUrl || '').slice(0, 500);
+      const safeAvatar = (profile.avatarUrl || '').slice(0, 150000);
       const safeTheme = profile.themePreference === 'dark' ? 'dark' : 'light';
       const safeBio = (profile.bio || '').trim().slice(0, 300);
       const safeTargetExam = profile.targetExam || 'General';
       const safeInterests = Array.isArray(profile.interests)
-        ? profile.interests.slice(0, 8).map((s) => String(s).slice(0, 40))
+        ? profile.interests.slice(0, 12).map((s) => String(s).slice(0, 40))
+        : [];
+      const safeLastStreakDate =
+        typeof profile.lastStreakDate === 'string' ? profile.lastStreakDate.slice(0, 20) : '';
+      const safeWeeklyStudyDays = Array.isArray(profile.weeklyStudyDays)
+        ? profile.weeklyStudyDays.slice(-14).map((d) => String(d).slice(0, 20))
         : [];
       const isAdminUser =
         profile.role === 'admin' || auth.currentUser?.email === 'epiquetechnologies@gmail.com';
@@ -289,6 +298,8 @@ export async function upsertUserProfileInFirestore(
           themePreference: safeTheme,
           xp,
           streakDays,
+          ...(safeLastStreakDate ? { lastStreakDate: safeLastStreakDate } : {}),
+          ...(safeWeeklyStudyDays.length > 0 ? { weeklyStudyDays: safeWeeklyStudyDays } : {}),
           studyMinutes,
           isOnline: true,
           lastSeen: serverTimestamp(),
@@ -303,7 +314,7 @@ export async function upsertUserProfileInFirestore(
         }
         await setDoc(ref, createPayload);
 
-        // Populate public scholar directory record for discovery by Scholar ID / Name
+        // Populate public scholar directory record for discovery by Scholar ID / Name / Interests
         await setDoc(doc(db, 'account_directory', accountId), {
           accountId,
           uid,
@@ -311,6 +322,7 @@ export async function upsertUserProfileInFirestore(
           avatarUrl: safeAvatar,
           bio: safeBio || '',
           targetExam: safeTargetExam,
+          interests: safeInterests,
           xp,
           streakDays,
           isOnline: true,
@@ -331,6 +343,8 @@ export async function upsertUserProfileInFirestore(
           themePreference: safeTheme,
           xp,
           streakDays,
+          lastStreakDate: safeLastStreakDate || undefined,
+          weeklyStudyDays: safeWeeklyStudyDays,
           studyMinutes,
           isGuest: false,
         };
@@ -347,14 +361,30 @@ export async function upsertUserProfileInFirestore(
         0,
         Math.round(useMax ? Math.max(Number(ex.xp ?? 0), profile.xp || 0) : profile.xp || 0),
       );
-      const streakDays = Math.max(
-        0,
-        Math.round(
-          useMax
-            ? Math.max(Number(ex.streakDays ?? 0), profile.streakDays || 0)
-            : profile.streakDays || 0,
-        ),
-      );
+      const exLastDate = typeof ex.lastStreakDate === 'string' ? ex.lastStreakDate.slice(0, 20) : '';
+      let resolvedLastStreakDate = safeLastStreakDate || exLastDate;
+      let streakDays = Math.max(0, Math.round(profile.streakDays || 0));
+      if (useMax) {
+        if (exLastDate && (!safeLastStreakDate || exLastDate > safeLastStreakDate)) {
+          resolvedLastStreakDate = exLastDate;
+          streakDays = Math.max(0, Math.round(Number(ex.streakDays ?? 0)));
+        } else if (safeLastStreakDate && (!exLastDate || safeLastStreakDate > exLastDate)) {
+          resolvedLastStreakDate = safeLastStreakDate;
+          streakDays = Math.max(0, Math.round(profile.streakDays || 0));
+        } else {
+          streakDays = Math.max(
+            0,
+            Math.round(Math.max(Number(ex.streakDays ?? 0), profile.streakDays || 0)),
+          );
+        }
+      }
+      const exWeekly = Array.isArray(ex.weeklyStudyDays)
+        ? ex.weeklyStudyDays.map(String).slice(0, 14)
+        : [];
+      const mergedWeeklyDays = Array.from(new Set([...exWeekly, ...safeWeeklyStudyDays]))
+        .sort()
+        .slice(-14);
+
       const studyMinutes = Math.max(
         0,
         Math.round(
@@ -369,13 +399,29 @@ export async function upsertUserProfileInFirestore(
         (typeof profile.betaCodeHash === 'string' && profile.betaCodeHash) ||
         undefined;
 
+      const resolvedName = useMax && typeof ex.displayName === 'string' && ex.displayName.trim()
+        ? ex.displayName.trim().slice(0, 80)
+        : safeName;
+      const resolvedAvatar = useMax && typeof ex.avatarUrl === 'string' && ex.avatarUrl
+        ? ex.avatarUrl.slice(0, 150000)
+        : safeAvatar || (typeof ex.avatarUrl === 'string' ? ex.avatarUrl.slice(0, 150000) : '');
+      const resolvedBio = safeBio || (typeof ex.bio === 'string' ? ex.bio.slice(0, 300) : '');
+      const resolvedInterests =
+        safeInterests.length > 0
+          ? safeInterests
+          : Array.isArray(ex.interests)
+            ? ex.interests.slice(0, 12).map((s: unknown) => String(s).slice(0, 40))
+            : [];
+      const resolvedTargetExam =
+        (typeof ex.targetExam === 'string' && ex.targetExam) || safeTargetExam || 'General';
+
       const updatePayload: Record<string, unknown> = {
         accountId,
-        displayName: safeName,
-        avatarUrl: safeAvatar,
-        bio: safeBio || (typeof ex.bio === 'string' ? ex.bio : ''),
-        targetExam: safeTargetExam || (typeof ex.targetExam === 'string' ? ex.targetExam : 'General'),
-        interests: safeInterests.length > 0 ? safeInterests : Array.isArray(ex.interests) ? ex.interests : [],
+        displayName: resolvedName,
+        avatarUrl: resolvedAvatar,
+        bio: resolvedBio,
+        targetExam: resolvedTargetExam,
+        interests: resolvedInterests,
         role: isAdminUser ? 'admin' : 'scholar',
         themePreference: useMax
           ? ex.themePreference === 'dark' || safeTheme === 'dark'
@@ -386,6 +432,8 @@ export async function upsertUserProfileInFirestore(
           : safeTheme,
         xp,
         streakDays,
+        ...(resolvedLastStreakDate ? { lastStreakDate: resolvedLastStreakDate } : {}),
+        ...(mergedWeeklyDays.length > 0 ? { weeklyStudyDays: mergedWeeklyDays } : {}),
         studyMinutes,
         isOnline: true,
         lastSeen: serverTimestamp(),
@@ -407,10 +455,11 @@ export async function upsertUserProfileInFirestore(
       await setDoc(doc(db, 'account_directory', accountId), {
         accountId,
         uid,
-        displayName: safeName,
-        avatarUrl: safeAvatar,
-        bio: updatePayload.bio,
-        targetExam: updatePayload.targetExam,
+        displayName: resolvedName,
+        avatarUrl: resolvedAvatar,
+        bio: resolvedBio,
+        targetExam: resolvedTargetExam,
+        interests: resolvedInterests,
         xp,
         streakDays,
         isOnline: true,
@@ -422,15 +471,17 @@ export async function upsertUserProfileInFirestore(
         ...profile,
         uid,
         accountId,
-        displayName: safeName,
-        avatarUrl: safeAvatar || undefined,
-        bio: (updatePayload.bio as string) || undefined,
-        targetExam: updatePayload.targetExam as SyllabusBoard,
-        interests: updatePayload.interests as string[],
+        displayName: resolvedName,
+        avatarUrl: resolvedAvatar || undefined,
+        bio: resolvedBio || undefined,
+        targetExam: resolvedTargetExam as SyllabusBoard,
+        interests: resolvedInterests,
         role: isAdminUser ? 'admin' : 'scholar',
         themePreference: updatePayload.themePreference as 'light' | 'dark',
         xp,
         streakDays,
+        lastStreakDate: resolvedLastStreakDate || undefined,
+        weeklyStudyDays: mergedWeeklyDays,
         studyMinutes,
         betaUnlocked: betaUnlocked || undefined,
         betaCodeHash,
@@ -456,6 +507,8 @@ export async function updateUserProfileFields(
       | 'themePreference'
       | 'xp'
       | 'streakDays'
+      | 'lastStreakDate'
+      | 'weeklyStudyDays'
       | 'studyMinutes'
       | 'betaUnlocked'
       | 'betaCodeHash'
@@ -478,7 +531,7 @@ export async function updateUserProfileFields(
         sanitizedFields.displayName = fields.displayName.trim().slice(0, 80);
       }
       if (typeof fields.avatarUrl === 'string') {
-        sanitizedFields.avatarUrl = fields.avatarUrl.slice(0, 500);
+        sanitizedFields.avatarUrl = fields.avatarUrl.slice(0, 150000);
       }
       if (typeof fields.bio === 'string') {
         sanitizedFields.bio = fields.bio.trim().slice(0, 300);
@@ -490,7 +543,7 @@ export async function updateUserProfileFields(
         sanitizedFields.targetExam = fields.targetExam;
       }
       if (Array.isArray(fields.interests)) {
-        sanitizedFields.interests = fields.interests.slice(0, 8).map((s) => String(s).slice(0, 40));
+        sanitizedFields.interests = fields.interests.slice(0, 12).map((s) => String(s).slice(0, 40));
       }
       if (fields.themePreference === 'light' || fields.themePreference === 'dark') {
         sanitizedFields.themePreference = fields.themePreference;
@@ -498,6 +551,14 @@ export async function updateUserProfileFields(
       if (typeof fields.xp === 'number') sanitizedFields.xp = Math.max(0, Math.round(fields.xp));
       if (typeof fields.streakDays === 'number') {
         sanitizedFields.streakDays = Math.max(0, Math.round(fields.streakDays));
+      }
+      if (typeof fields.lastStreakDate === 'string' && fields.lastStreakDate.trim()) {
+        sanitizedFields.lastStreakDate = fields.lastStreakDate.trim().slice(0, 20);
+      }
+      if (Array.isArray(fields.weeklyStudyDays)) {
+        sanitizedFields.weeklyStudyDays = fields.weeklyStudyDays
+          .slice(-14)
+          .map((d) => String(d).slice(0, 20));
       }
       if (typeof fields.studyMinutes === 'number') {
         sanitizedFields.studyMinutes = Math.max(0, Math.round(fields.studyMinutes));
@@ -528,6 +589,9 @@ export async function updateUserProfileFields(
         avatarUrl: sanitizedFields.avatarUrl ?? ex.avatarUrl ?? '',
         bio: sanitizedFields.bio ?? ex.bio ?? '',
         targetExam: sanitizedFields.targetExam ?? ex.targetExam ?? 'General',
+        interests:
+          sanitizedFields.interests ??
+          (Array.isArray(ex.interests) ? ex.interests.slice(0, 12).map(String) : []),
         xp: sanitizedFields.xp ?? ex.xp ?? 0,
         streakDays: sanitizedFields.streakDays ?? ex.streakDays ?? 0,
         isOnline: true,
@@ -989,6 +1053,7 @@ export async function searchScholarByAccountId(
       avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
       bio: data.bio ? String(data.bio) : undefined,
       targetExam: data.targetExam as SyllabusBoard | undefined,
+      interests: Array.isArray(data.interests) ? data.interests.map(String) : undefined,
       xp: Number(data.xp ?? 0),
       streakDays: Number(data.streakDays ?? 0),
       isOnline: Boolean(data.isOnline),
@@ -1006,7 +1071,7 @@ export async function searchScholarsByName(
   const qStr = nameQuery.trim().toLowerCase();
   if (!qStr) return [];
   try {
-    const q = query(collection(db, 'account_directory'), limit(50));
+    const q = query(collection(db, 'account_directory'), where('xp', '>=', 0), limit(50));
     const snap = await getDocs(q);
     const results: ScholarDirectoryEntry[] = [];
     for (const d of snap.docs) {
@@ -1029,6 +1094,7 @@ export async function searchScholarsByName(
           avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
           bio: data.bio ? String(data.bio) : undefined,
           targetExam: data.targetExam as SyllabusBoard | undefined,
+          interests: Array.isArray(data.interests) ? data.interests.map(String) : undefined,
           xp: Number(data.xp ?? 0),
           streakDays: Number(data.streakDays ?? 0),
           isOnline: Boolean(data.isOnline),
@@ -1040,6 +1106,78 @@ export async function searchScholarsByName(
     return results.slice(0, 20);
   } catch (err) {
     console.warn('searchScholarsByName error:', err);
+    return [];
+  }
+}
+
+export interface InterestMatchScholar {
+  scholar: ScholarDirectoryEntry;
+  sharedInterests: string[];
+}
+
+export async function findScholarsWithSimilarInterests(
+  myInterests: string[],
+  myUid: string,
+): Promise<InterestMatchScholar[]> {
+  if (!auth.currentUser || !Array.isArray(myInterests) || myInterests.length === 0) return [];
+  const normalizedMap = new Map<string, string>();
+  for (const item of myInterests) {
+    const trimmed = item.trim();
+    if (trimmed) normalizedMap.set(trimmed.toLowerCase(), trimmed);
+  }
+  if (normalizedMap.size === 0) return [];
+
+  try {
+    const q = query(collection(db, 'account_directory'), where('xp', '>=', 0), limit(50));
+    const snap = await getDocs(q);
+    const matches: InterestMatchScholar[] = [];
+    for (const d of snap.docs) {
+      const data = d.data();
+      const uid = String(data.uid ?? '');
+      if (!uid || uid === myUid) continue;
+      const theirInterests = Array.isArray(data.interests) ? data.interests.map(String) : [];
+      if (theirInterests.length === 0) continue;
+
+      const shared: string[] = [];
+      for (const item of theirInterests) {
+        const canonical = normalizedMap.get(item.trim().toLowerCase());
+        if (canonical && !shared.includes(canonical)) {
+          shared.push(canonical);
+        }
+      }
+      if (shared.length === 0) continue;
+
+      const updatedAt =
+        typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : Date.now();
+      const lastSeen =
+        typeof data.lastSeen?.toMillis === 'function'
+          ? data.lastSeen.toMillis()
+          : typeof data.lastSeen === 'number'
+            ? data.lastSeen
+            : updatedAt;
+
+      matches.push({
+        scholar: {
+          accountId: String(data.accountId ?? ''),
+          uid,
+          displayName: String(data.displayName ?? 'Scholar'),
+          avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
+          targetExam: data.targetExam as SyllabusBoard | undefined,
+          xp: 0,
+          streakDays: 0,
+          isOnline: Boolean(data.isOnline),
+          lastSeen,
+          updatedAt,
+        },
+        sharedInterests: shared,
+      });
+    }
+
+    return matches
+      .sort((a, b) => b.sharedInterests.length - a.sharedInterests.length)
+      .slice(0, 18);
+  } catch (err) {
+    console.warn('findScholarsWithSimilarInterests error:', err);
     return [];
   }
 }
@@ -1146,7 +1284,7 @@ export async function sendFriendRequest(
         senderUid: sender.uid,
         senderAccountId: sender.accountId || generateScholarAccountId(sender.uid),
         senderName: (sender.displayName?.trim() || 'Scholar').slice(0, 80),
-        senderAvatarUrl: (sender.avatarUrl || '').slice(0, 500),
+        senderAvatarUrl: (sender.avatarUrl || '').slice(0, 150000),
         receiverUid: targetScholar.uid,
         receiverAccountId: targetScholar.accountId,
         status: 'pending',
@@ -1279,7 +1417,7 @@ export async function respondToFriendRequest(
           friendUid: fid,
           friendAccountId: req.senderAccountId,
           friendName: req.senderName,
-          friendAvatarUrl: (req.senderAvatarUrl || '').slice(0, 500),
+          friendAvatarUrl: (req.senderAvatarUrl || '').slice(0, 150000),
           friendXp: 0,
           friendStreak: 0,
           createdAt: serverTimestamp(),
@@ -1306,7 +1444,7 @@ export async function syncFriendEntry(myUid: string, friend: FriendEntry): Promi
           friendUid: fid,
           friendAccountId: friend.friendAccountId,
           friendName: (friend.friendName?.trim() || 'Scholar').slice(0, 80),
-          friendAvatarUrl: (friend.friendAvatarUrl || '').slice(0, 500),
+          friendAvatarUrl: (friend.friendAvatarUrl || '').slice(0, 150000),
           friendXp: Math.max(0, Math.round(friend.friendXp || 0)),
           friendStreak: Math.max(0, Math.round(friend.friendStreak || 0)),
           createdAt: serverTimestamp(),
@@ -1315,7 +1453,7 @@ export async function syncFriendEntry(myUid: string, friend: FriendEntry): Promi
       } else {
         await updateDoc(ref, {
           friendName: (friend.friendName?.trim() || 'Scholar').slice(0, 80),
-          friendAvatarUrl: (friend.friendAvatarUrl || '').slice(0, 500),
+          friendAvatarUrl: (friend.friendAvatarUrl || '').slice(0, 150000),
           friendXp: Math.max(0, Math.round(friend.friendXp || 0)),
           friendStreak: Math.max(0, Math.round(friend.friendStreak || 0)),
           updatedAt: serverTimestamp(),
@@ -1914,7 +2052,7 @@ export async function sendConversationMessage(
       };
 
       if (msg.senderAvatarUrl) {
-        payload.senderAvatarUrl = msg.senderAvatarUrl.slice(0, 500);
+        payload.senderAvatarUrl = msg.senderAvatarUrl.slice(0, 150000);
       }
       if (typeof msg.isAiTagged === 'boolean') {
         payload.isAiTagged = msg.isAiTagged;

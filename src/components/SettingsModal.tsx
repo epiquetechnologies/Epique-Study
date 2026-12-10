@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, BookText, KeyRound, Mail, MessageCircle, Moon, ShieldCheck, Sun, Volume2, X } from 'lucide-react';
+import { Bell, Download, KeyRound, Mail, MessageCircle, Moon, ShieldCheck, Smartphone, Sun, Volume2, X } from 'lucide-react';
 import type { AiReliabilityMode, AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -74,12 +74,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [browserVoices, setBrowserVoices] = useState<string[]>([]);
   const [hasElevenLabs, setHasElevenLabs] = useState(false);
   const [testingVoice, setTestingVoice] = useState(false);
-  const [exportingDocs, setExportingDocs] = useState(false);
   const [aiStatus, setAiStatus] = useState<AiStatusData | null>(null);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
   );
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
+  const [apkInfo, setApkInfo] = useState<{ available: boolean; sizeBytes?: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -104,6 +104,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
 
+    fetch('/api/download/apk/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { available?: boolean; sizeBytes?: number } | null) => {
+        if (data && typeof data.available === 'boolean') {
+          setApkInfo({ available: data.available, sizeBytes: data.sizeBytes });
+        }
+      })
+      .catch(() => {});
+
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const loadVoices = () => {
         const list = window.speechSynthesis
@@ -123,6 +132,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const activeReliability = settings.aiReliabilityMode || 'adaptive';
   const activeReliabilityObj =
     RELIABILITY_MODES.find((m) => m.id === activeReliability) ?? RELIABILITY_MODES[0];
+  const boardUsageRatio = settings.boardUsageRatio ?? (settings.autoDrawDiagrams === false ? 0 : 35);
 
   const readyModelsCount = aiStatus
     ? aiStatus.models.filter((m) => m.status === 'ready').length
@@ -334,6 +344,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span>Everyday friendly (0%)</span>
             <span>Balanced ({settings.toneRatio ?? 35}%)</span>
             <span>Formal exam (100%)</span>
+          </div>
+        </div>
+
+        {/* Whiteboard Usage Frequency Slider */}
+        <div className="pt-4 border-t border-black/[0.06] dark:border-white/[0.07] space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <label
+              htmlFor="board-usage-slider"
+              className="font-semibold text-neutral-950 dark:text-white"
+            >
+              Whiteboard Usage Frequency
+            </label>
+            <span className="font-tabular font-semibold text-neutral-600 dark:text-neutral-300">
+              {boardUsageRatio === 0
+                ? 'Off'
+                : boardUsageRatio <= 35
+                  ? 'Only Essential'
+                  : boardUsageRatio <= 70
+                    ? 'Balanced'
+                    : 'Visual Heavy'}
+            </span>
+          </div>
+          <input
+            id="board-usage-slider"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            value={boardUsageRatio}
+            onChange={(e) => {
+              const val = parseInt(e.target.value, 10);
+              onUpdateSettings({
+                boardUsageRatio: val,
+                autoDrawDiagrams: val > 0,
+              });
+            }}
+            className="w-full accent-neutral-950 dark:accent-white"
+          />
+          <div className="flex items-center justify-between text-[10px] text-neutral-500 dark:text-neutral-400">
+            <span>Off (0%)</span>
+            <span>Essential ({boardUsageRatio}%)</span>
+            <span>Visual Heavy (100%)</span>
           </div>
         </div>
 
@@ -588,11 +640,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 desc: 'Use classic serif typography for long-form explanations',
               },
               {
-                key: 'autoDrawDiagrams',
-                label: 'Smart Whiteboard Diagrams',
-                desc: 'Open live drawings when visual geometry or processes truly clarify (~75%)',
-              },
-              {
                 key: 'autoSpeak',
                 label: 'Auto-Speak Replies',
                 desc: 'Narrate new tutor messages via selected TTS voice',
@@ -716,7 +763,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-
+          {apkInfo?.available && (
+            <div className="rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-full bg-white dark:bg-[#16161A] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">
+                  <Smartphone className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                    Android Package (APK)
+                  </p>
+                  <p className="text-[11px] font-tabular text-neutral-500 dark:text-neutral-400">
+                    {apkInfo.sizeBytes
+                      ? `${(apkInfo.sizeBytes / (1024 * 1024)).toFixed(1)} MB · Ready to install`
+                      : 'Ready to install'}
+                  </p>
+                </div>
+              </div>
+              <a
+                href="/api/download/apk"
+                download="Epique-Study-Studio.apk"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-2 text-xs font-semibold hover:opacity-90 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download APK</span>
+              </a>
+            </div>
+          )}
         </div>
 
         <div className="pt-2 flex items-center justify-between gap-3">

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Epique Study Studio</string>
+    <string name="title_activity_main">Epique Study Studio</string>
+    <string name="package_name">com.epiquetechnologies.epiquestudystudio</string>
+    <string name="custom_url_scheme">com.epiquetechnologies.epiquestudystudio</string>
+</resources>

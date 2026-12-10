@@ -24,7 +24,7 @@
         },
         "avatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 150000
         },
         "bio": {
           "type": "string",
@@ -54,6 +54,14 @@
         },
         "streakDays": {
           "type": "number"
+        },
+        "lastStreakDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "weeklyStudyDays": {
+          "type": "array",
+          "description": "Recent YYYY-MM-DD local study dates for the weekly streak strip"
         },
         "studyMinutes": {
           "type": "number"
@@ -110,7 +118,7 @@
         },
         "avatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 150000
         },
         "bio": {
           "type": "string",
@@ -119,6 +127,10 @@
         "targetExam": {
           "type": "string",
           "enum": ["ZIMSEC", "Cambridge IGCSE", "IB Diploma", "General"]
+        },
+        "interests": {
+          "type": "array",
+          "description": "Selected subject interests for privacy-safe peer matching"
         },
         "xp": {
           "type": "number"
@@ -170,7 +182,7 @@
         },
         "senderAvatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 150000
         },
         "receiverUid": {
           "type": "string",
@@ -229,7 +241,7 @@
         },
         "friendAvatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 150000
         },
         "friendXp": {
           "type": "number"
@@ -350,7 +362,7 @@
         },
         "senderAvatarUrl": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 150000
         },
         "role": {
           "type": "string",

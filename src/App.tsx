@@ -59,7 +59,13 @@ import type {
   TextbookSubtopic,
   UserProfile,
 } from './types/study';
-import { computeXpGain } from './utils/analytics';
+import {
+  computeUpdatedStreak,
+  computeXpGain,
+  getEffectiveStreakDays,
+  mergeWeeklyStudyDays,
+} from './utils/analytics';
+import { isImageAvatar } from './utils/avatar';
 import { normalizeDiagramSpec } from './utils/diagramEngine';
 import { prefetchAllCoverAssets } from './utils/offlineAssets';
 import { buildOfflineTutorFallback } from './utils/offlineTutorFallback';
@@ -186,7 +192,12 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [profile, setProfile] = useState<UserProfile>(() => {
-    return loadLocalProfileSnapshot() ?? createDefaultGuestProfile();
+    const saved = loadLocalProfileSnapshot();
+    if (!saved) return createDefaultGuestProfile();
+    return {
+      ...saved,
+      streakDays: getEffectiveStreakDays(saved.streakDays, saved.lastStreakDate),
+    };
   });
   const [courses, setCourses] = useState<Course[]>(SEED_COURSES);
   const [activeCourseId, setActiveCourseId] = useState<string>(NEW_SESSION_ID);
@@ -258,7 +269,17 @@ export default function App() {
     async function hydrate() {
       const savedSettings = await getMetaOffline<Partial<AppSettings>>('settings');
       if (mounted && savedSettings) {
-        setSettings({ ...DEFAULT_SETTINGS, ...savedSettings });
+        const resolvedBoardRatio =
+          typeof savedSettings.boardUsageRatio === 'number'
+            ? savedSettings.boardUsageRatio
+            : savedSettings.autoDrawDiagrams === false
+              ? 0
+              : 35;
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          ...savedSettings,
+          boardUsageRatio: resolvedBoardRatio,
+        });
       }
 
       const seedVersion = await getMetaOffline<string>('seed_version');
@@ -388,6 +409,7 @@ export default function App() {
           toneRatio: settingsRef.current.toneRatio ?? 35,
           aiReliabilityMode: settingsRef.current.aiReliabilityMode || 'adaptive',
           autoDrawDiagrams: false,
+          boardUsageRatio: 0,
         }),
       });
       const data = await parseJsonSafe<{
@@ -456,13 +478,31 @@ export default function App() {
       const guestCarryover = currentProfile.isGuest || !isDifferentUser;
 
       const hasLocalActivation = Boolean(betaTokenRef.current || betaCodeHashRef.current);
+      const effectiveCurrentStreak = getEffectiveStreakDays(
+        currentProfile.streakDays,
+        currentProfile.lastStreakDate,
+      );
+      const customAvatar = isImageAvatar(currentProfile.avatarUrl)
+        ? currentProfile.avatarUrl
+        : undefined;
       const candidateProfile: UserProfile = {
         uid: fbUser.uid,
-        displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Scholar',
-        avatarUrl: fbUser.photoURL || undefined,
+        accountId: !isDifferentUser ? currentProfile.accountId : undefined,
+        displayName:
+          !isDifferentUser && currentProfile.displayName?.trim()
+            ? currentProfile.displayName
+            : fbUser.displayName || fbUser.email?.split('@')[0] || 'Scholar',
+        avatarUrl: !isDifferentUser
+          ? customAvatar || fbUser.photoURL || undefined
+          : fbUser.photoURL || undefined,
+        bio: guestCarryover ? currentProfile.bio : undefined,
+        targetExam: guestCarryover ? currentProfile.targetExam : undefined,
+        interests: guestCarryover ? currentProfile.interests : undefined,
         themePreference: currentSettings.theme,
         xp: guestCarryover ? currentProfile.xp : 0,
-        streakDays: guestCarryover ? Math.max(1, currentProfile.streakDays) : 1,
+        streakDays: guestCarryover ? effectiveCurrentStreak : 0,
+        lastStreakDate: guestCarryover ? currentProfile.lastStreakDate : undefined,
+        weeklyStudyDays: guestCarryover ? currentProfile.weeklyStudyDays : undefined,
         studyMinutes: guestCarryover ? currentProfile.studyMinutes : 0,
         betaUnlocked: Boolean(currentProfile.betaUnlocked || hasLocalActivation),
         betaCodeHash: betaCodeHashRef.current || currentProfile.betaCodeHash,
@@ -475,14 +515,18 @@ export default function App() {
         const syncedProfile = await upsertUserProfileInFirestore(candidateProfile, {
           preserveHighestMetrics: true,
         });
-        profileRef.current = syncedProfile;
-        setProfile(syncedProfile);
-        saveLocalProfileSnapshot(syncedProfile);
-        if (syncedProfile.betaUnlocked) {
+        const effectiveSynced: UserProfile = {
+          ...syncedProfile,
+          streakDays: getEffectiveStreakDays(syncedProfile.streakDays, syncedProfile.lastStreakDate),
+        };
+        profileRef.current = effectiveSynced;
+        setProfile(effectiveSynced);
+        saveLocalProfileSnapshot(effectiveSynced);
+        if (effectiveSynced.betaUnlocked) {
           setServerTrialExpired(false);
-          if (syncedProfile.betaCodeHash && !betaCodeHashRef.current) {
-            setBetaCodeHash(syncedProfile.betaCodeHash);
-            writeStorageSafe(LS_BETA_CODE_HASH, syncedProfile.betaCodeHash);
+          if (effectiveSynced.betaCodeHash && !betaCodeHashRef.current) {
+            setBetaCodeHash(effectiveSynced.betaCodeHash);
+            writeStorageSafe(LS_BETA_CODE_HASH, effectiveSynced.betaCodeHash);
           }
         }
 
@@ -504,11 +548,11 @@ export default function App() {
         }
 
         await syncLeaderboardInFirestore({
-          uid: syncedProfile.uid,
-          displayName: syncedProfile.displayName,
+          uid: effectiveSynced.uid,
+          displayName: effectiveSynced.displayName,
           topSubject: currentCourses[0]?.subject || 'Mathematics',
-          xp: syncedProfile.xp,
-          streakDays: syncedProfile.streakDays,
+          xp: effectiveSynced.xp,
+          streakDays: effectiveSynced.streakDays,
           coursesCompleted: currentCourses.filter((c) => c.messageCount >= 2).length,
           updatedAt: Date.now(),
         });
@@ -576,7 +620,7 @@ export default function App() {
       displayName: profile.displayName,
       topSubject: courses[0]?.subject || 'Mathematics',
       xp: profile.xp,
-      streakDays: profile.streakDays,
+      streakDays: getEffectiveStreakDays(profile.streakDays, profile.lastStreakDate),
       coursesCompleted: courses.filter((c) => c.messageCount >= 2).length,
       updatedAt: Date.now(),
     };
@@ -619,7 +663,10 @@ export default function App() {
   }, []);
 
   const triggerStudyReminder = useCallback(async (isTest = false) => {
-    const currentStreak = Math.max(1, profileRef.current.streakDays);
+    const currentStreak = Math.max(
+      1,
+      getEffectiveStreakDays(profileRef.current.streakDays, profileRef.current.lastStreakDate),
+    );
     const title = isTest ? 'Epique Study Studio · Reminder Preview' : 'Time for Your Daily Study Session';
     const body = isTest
       ? `Daily reminder works cleanly! Keep your ${currentStreak}-day study streak climbing.`
@@ -794,38 +841,53 @@ export default function App() {
     [handleUpdateSettings],
   );
 
-  const handleLogStudyMinutes = useCallback(
-    (minutes: number) => {
-      const xpBonus = Math.max(5, Math.round(minutes * 3));
+  const recordStudyActivity = useCallback(
+    (xpDelta: number, minutesDelta: number, subjectName?: string) => {
       const prev = profileRef.current;
+      const streakUpdate = computeUpdatedStreak(prev.streakDays, prev.lastStreakDate);
+      const updatedWeek = mergeWeeklyStudyDays(prev.weeklyStudyDays);
       const next: UserProfile = {
         ...prev,
-        xp: prev.xp + xpBonus,
-        streakDays: Math.max(1, prev.streakDays),
-        studyMinutes: prev.studyMinutes + minutes,
+        xp: prev.xp + Math.max(0, Math.round(xpDelta)),
+        streakDays: streakUpdate.streakDays,
+        lastStreakDate: streakUpdate.lastStreakDate,
+        weeklyStudyDays: updatedWeek,
+        studyMinutes: prev.studyMinutes + Math.max(0, Math.round(minutesDelta)),
         updatedAt: Date.now(),
       };
       profileRef.current = next;
       setProfile(next);
       saveLocalProfileSnapshot(next);
+
       if (!next.isGuest) {
         updateUserProfileFields(next.uid, {
           xp: next.xp,
           streakDays: next.streakDays,
+          lastStreakDate: next.lastStreakDate,
+          weeklyStudyDays: next.weeklyStudyDays,
           studyMinutes: next.studyMinutes,
         }).catch(() => {});
         syncLeaderboardInFirestore({
           uid: next.uid,
           displayName: next.displayName,
-          topSubject: activeCourse.subject,
+          topSubject: subjectName || activeCourse.subject,
           xp: next.xp,
           streakDays: next.streakDays,
           coursesCompleted: coursesRef.current.filter((c) => c.messageCount >= 2).length,
           updatedAt: Date.now(),
         }).catch(() => {});
       }
+      return next;
     },
     [activeCourse.subject],
+  );
+
+  const handleLogStudyMinutes = useCallback(
+    (minutes: number) => {
+      const xpBonus = Math.max(5, Math.round(minutes * 3));
+      recordStudyActivity(xpBonus, minutes, activeCourse.subject);
+    },
+    [activeCourse.subject, recordStudyActivity],
   );
 
   const sendMessageToCourse = useCallback(
@@ -897,6 +959,7 @@ export default function App() {
           textExcerpt,
         })),
         autoDrawDiagrams: settings.autoDrawDiagrams,
+        boardUsageRatio: settings.boardUsageRatio ?? (settings.autoDrawDiagrams === false ? 0 : 35),
         aiReliabilityMode: settings.aiReliabilityMode || 'adaptive',
         toneRatio: settings.toneRatio ?? 35,
       });
@@ -999,33 +1062,9 @@ export default function App() {
       setCourses(mergedCourses);
       saveCourseOffline(updatedCourse);
 
-      const prevProfile = profileRef.current;
-      const nextProfile: UserProfile = {
-        ...prevProfile,
-        xp: prevProfile.xp + xpGain,
-        streakDays: Math.max(1, prevProfile.streakDays),
-        studyMinutes: prevProfile.studyMinutes + 5,
-        updatedAt: Date.now(),
-      };
-      profileRef.current = nextProfile;
-      setProfile(nextProfile);
-      saveLocalProfileSnapshot(nextProfile);
+      const nextProfile = recordStudyActivity(xpGain, 5, updatedCourse.subject);
 
       if (!nextProfile.isGuest) {
-        updateUserProfileFields(nextProfile.uid, {
-          xp: nextProfile.xp,
-          streakDays: nextProfile.streakDays,
-          studyMinutes: nextProfile.studyMinutes,
-        }).catch(() => {});
-        syncLeaderboardInFirestore({
-          uid: nextProfile.uid,
-          displayName: nextProfile.displayName,
-          topSubject: updatedCourse.subject,
-          xp: nextProfile.xp,
-          streakDays: nextProfile.streakDays,
-          coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
-          updatedAt: Date.now(),
-        }).catch(() => {});
         upsertCourseInFirestore(updatedCourse).catch(() => {});
         createMessageInFirestore(aiMsg).catch(() => {});
       }
@@ -1035,8 +1074,10 @@ export default function App() {
       messagesByCourse,
       profile.isGuest,
       profile.uid,
+      recordStudyActivity,
       settings.aiReliabilityMode,
       settings.autoDrawDiagrams,
+      settings.boardUsageRatio,
       settings.syllabus,
       settings.toneRatio,
     ],
@@ -1092,38 +1133,12 @@ export default function App() {
       setCourses(mergedCourses);
       saveCourseOffline(updatedCourse);
 
-      const prev = profileRef.current;
-      const next: UserProfile = {
-        ...prev,
-        xp: prev.xp + 15,
-        streakDays: Math.max(1, prev.streakDays),
-        studyMinutes: prev.studyMinutes + 2,
-        updatedAt: Date.now(),
-      };
-      profileRef.current = next;
-      setProfile(next);
-      saveLocalProfileSnapshot(next);
-      if (!next.isGuest) {
-        if (!updatedCourse.id.startsWith('seed_')) {
-          upsertCourseInFirestore(updatedCourse).catch(() => {});
-        }
-        updateUserProfileFields(next.uid, {
-          xp: next.xp,
-          streakDays: next.streakDays,
-          studyMinutes: next.studyMinutes,
-        }).catch(() => {});
-        syncLeaderboardInFirestore({
-          uid: next.uid,
-          displayName: next.displayName,
-          topSubject: updatedCourse.subject,
-          xp: next.xp,
-          streakDays: next.streakDays,
-          coursesCompleted: mergedCourses.filter((c) => c.messageCount >= 2).length,
-          updatedAt: Date.now(),
-        }).catch(() => {});
+      const next = recordStudyActivity(15, 2, updatedCourse.subject);
+      if (!next.isGuest && !updatedCourse.id.startsWith('seed_')) {
+        upsertCourseInFirestore(updatedCourse).catch(() => {});
       }
     },
-    [activeCourse],
+    [activeCourse, recordStudyActivity],
   );
 
   const handleStartNewSession = useCallback(
@@ -1166,8 +1181,9 @@ export default function App() {
         [target.id]: [...(prev[target.id] ?? []), aiMsg],
       }));
       saveMessageOffline(aiMsg);
+      recordStudyActivity(10, 3, target.subject);
     },
-    [activeCourse, courses, createCourseRecord, profile.uid],
+    [activeCourse, courses, createCourseRecord, profile.uid, recordStudyActivity],
   );
 
   const handleAddHighlight = useCallback(
@@ -1420,8 +1436,16 @@ export default function App() {
                     aria-label="Open Studio Settings"
                     className="inline-flex items-center justify-center gap-1.5 lg:gap-2 rounded-full bg-white dark:bg-[#16161A] w-8 h-8 lg:w-auto lg:pl-1.5 lg:pr-3 lg:py-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
                   >
-                    <span className="w-6 h-6 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center text-[11px] font-bold">
-                      {profile.displayName.charAt(0).toUpperCase()}
+                    <span className="w-6 h-6 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center overflow-hidden">
+                      {isImageAvatar(profile.avatarUrl) ? (
+                        <img
+                          src={profile.avatarUrl}
+                          alt={profile.displayName}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <UserIcon className="w-3.5 h-3.5" />
+                      )}
                     </span>
                     <Settings className="hidden lg:inline w-3.5 h-3.5" />
                   </button>

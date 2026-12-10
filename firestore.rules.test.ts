@@ -59,15 +59,21 @@ test('Dirty Dozen constraints: PII isolation, email verification, and size limit
   assert.match(rules, /diagram\.steps\.size\(\) <= 60/);
 });
 
-test('UserProfile supports customization, accountId, betaUnlocked, and optional mastery', () => {
+test('UserProfile supports customization, accountId, streak dates, uploaded avatars, and optional mastery', () => {
   assert.match(rules, /betaUnlocked/);
   assert.match(rules, /betaCodeHash/);
   assert.match(rules, /accountId/);
   assert.match(rules, /targetExam/);
+  assert.match(rules, /lastStreakDate/);
+  assert.match(rules, /weeklyStudyDays/);
+  assert.match(rules, /avatarUrl\.size\(\) <= 150000/);
   assert.ok(blueprint.entities.UserProfile.properties.accountId);
   assert.ok(blueprint.entities.UserProfile.properties.bio);
   assert.ok(blueprint.entities.UserProfile.properties.targetExam);
   assert.ok(blueprint.entities.UserProfile.properties.interests);
+  assert.ok(blueprint.entities.UserProfile.properties.lastStreakDate);
+  assert.ok(blueprint.entities.UserProfile.properties.weeklyStudyDays);
+  assert.ok(blueprint.entities.AccountDirectoryEntry.properties.interests);
   assert.ok(blueprint.entities.UserProfile.properties.betaUnlocked);
   assert.ok(blueprint.entities.UserProfile.properties.betaCodeHash);
   assert.ok(!blueprint.entities.Course.required.includes('mastery'));
