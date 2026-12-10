@@ -1,13 +1,17 @@
 import type {
   AppSettings,
+  Conversation,
+  ConversationMessage,
   Course,
+  FriendEntry,
   HighlightNote,
   StudyMessage,
+  UserInboxNotification,
   UserProfile,
 } from '../types/study';
 
 const DB_NAME = 'SocratiaOfflineDB';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
 
 const STORES = {
   COURSES: 'courses',
@@ -15,6 +19,11 @@ const STORES = {
   HIGHLIGHTS: 'highlights',
   WHITEBOARDS: 'whiteboards',
   META: 'meta',
+  CONVERSATIONS: 'conversations',
+  CONVERSATION_MESSAGES: 'conversation_messages',
+  FRIENDS: 'friends',
+  INBOX: 'inbox',
+  ASSETS: 'assets',
 } as const;
 
 function openOfflineDb(): Promise<IDBDatabase> {
@@ -41,6 +50,22 @@ function openOfflineDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.META)) {
         db.createObjectStore(STORES.META, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(STORES.CONVERSATIONS)) {
+        db.createObjectStore(STORES.CONVERSATIONS, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.CONVERSATION_MESSAGES)) {
+        const cMsgStore = db.createObjectStore(STORES.CONVERSATION_MESSAGES, { keyPath: 'id' });
+        cMsgStore.createIndex('conversationId', 'conversationId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.FRIENDS)) {
+        db.createObjectStore(STORES.FRIENDS, { keyPath: 'friendUid' });
+      }
+      if (!db.objectStoreNames.contains(STORES.INBOX)) {
+        db.createObjectStore(STORES.INBOX, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORES.ASSETS)) {
+        db.createObjectStore(STORES.ASSETS, { keyPath: 'url' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -108,7 +133,7 @@ export async function saveMessageOffline(message: StudyMessage): Promise<void> {
   try {
     const db = await openOfflineDb();
     const tx = db.transaction(STORES.MESSAGES, 'readwrite');
-    tx.objectStore(STORES.MESSAGES).put({ ...message, animateReveal: false });
+    tx.objectStore(STORES.MESSAGES).put(message);
   } catch {
     // ignore
   }
@@ -119,13 +144,11 @@ export async function getMessagesForCourseOffline(courseId: string): Promise<Stu
     const db = await openOfflineDb();
     return await new Promise((resolve) => {
       const tx = db.transaction(STORES.MESSAGES, 'readonly');
-      const idx = tx.objectStore(STORES.MESSAGES).index('courseId');
-      const req = idx.getAll(courseId);
+      const index = tx.objectStore(STORES.MESSAGES).index('courseId');
+      const req = index.getAll(courseId);
       req.onsuccess = () => {
-        const list = ((req.result as StudyMessage[]) || []).sort(
-          (a, b) => a.createdAt - b.createdAt,
-        );
-        resolve(list);
+        const msgs = (req.result as StudyMessage[]) || [];
+        resolve(msgs.sort((a, b) => a.createdAt - b.createdAt));
       };
       req.onerror = () => resolve([]);
     });
@@ -134,11 +157,11 @@ export async function getMessagesForCourseOffline(courseId: string): Promise<Stu
   }
 }
 
-export async function saveHighlightOffline(highlight: HighlightNote): Promise<void> {
+export async function saveHighlightOffline(note: HighlightNote): Promise<void> {
   try {
     const db = await openOfflineDb();
     const tx = db.transaction(STORES.HIGHLIGHTS, 'readwrite');
-    tx.objectStore(STORES.HIGHLIGHTS).put(highlight);
+    tx.objectStore(STORES.HIGHLIGHTS).put(note);
   } catch {
     // ignore
   }
@@ -160,10 +183,7 @@ export async function getAllHighlightsOffline(): Promise<HighlightNote[]> {
     return await new Promise((resolve) => {
       const tx = db.transaction(STORES.HIGHLIGHTS, 'readonly');
       const req = tx.objectStore(STORES.HIGHLIGHTS).getAll();
-      req.onsuccess = () =>
-        resolve(
-          ((req.result as HighlightNote[]) || []).sort((a, b) => b.createdAt - a.createdAt),
-        );
+      req.onsuccess = () => resolve((req.result as HighlightNote[]) || []);
       req.onerror = () => resolve([]);
     });
   } catch {
@@ -178,7 +198,7 @@ export async function saveWhiteboardSnapshotOffline(
   try {
     const db = await openOfflineDb();
     const tx = db.transaction(STORES.WHITEBOARDS, 'readwrite');
-    tx.objectStore(STORES.WHITEBOARDS).put({ courseId, dataUrl, updatedAt: Date.now() });
+    tx.objectStore(STORES.WHITEBOARDS).put({ courseId, dataUrl, savedAt: Date.now() });
   } catch {
     // ignore
   }
@@ -195,6 +215,138 @@ export async function getWhiteboardSnapshotOffline(courseId: string): Promise<st
     });
   } catch {
     return null;
+  }
+}
+
+// --- Community Conversations & Messages Offline Caching (Persistent on Device) ---
+export async function saveConversationOffline(conversation: Conversation): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORES.CONVERSATIONS, 'readwrite');
+    tx.objectStore(STORES.CONVERSATIONS).put(conversation);
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveConversationsOffline(conversations: Conversation[]): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORES.CONVERSATIONS, 'readwrite');
+    const store = tx.objectStore(STORES.CONVERSATIONS);
+    for (const c of conversations) {
+      store.put(c);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function getAllConversationsOffline(): Promise<Conversation[]> {
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORES.CONVERSATIONS, 'readonly');
+      const req = tx.objectStore(STORES.CONVERSATIONS).getAll();
+      req.onsuccess = () => resolve((req.result as Conversation[]) || []);
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteConversationOffline(conversationId: string): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const msgs = await getConversationMessagesOffline(conversationId);
+    const tx = db.transaction([STORES.CONVERSATIONS, STORES.CONVERSATION_MESSAGES], 'readwrite');
+    tx.objectStore(STORES.CONVERSATIONS).delete(conversationId);
+    const msgStore = tx.objectStore(STORES.CONVERSATION_MESSAGES);
+    for (const m of msgs) {
+      msgStore.delete(m.id);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function saveConversationMessageOffline(msg: ConversationMessage): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORES.CONVERSATION_MESSAGES, 'readwrite');
+    tx.objectStore(STORES.CONVERSATION_MESSAGES).put(msg);
+  } catch {
+    // ignore
+  }
+}
+
+export async function getConversationMessagesOffline(conversationId: string): Promise<ConversationMessage[]> {
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORES.CONVERSATION_MESSAGES, 'readonly');
+      const index = tx.objectStore(STORES.CONVERSATION_MESSAGES).index('conversationId');
+      const req = index.getAll(conversationId);
+      req.onsuccess = () => {
+        const msgs = (req.result as ConversationMessage[]) || [];
+        resolve(msgs.sort((a, b) => a.createdAt - b.createdAt));
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveFriendsOffline(friends: FriendEntry[]): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORES.FRIENDS, 'readwrite');
+    const store = tx.objectStore(STORES.FRIENDS);
+    for (const f of friends) {
+      store.put(f);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function getFriendsOffline(): Promise<FriendEntry[]> {
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORES.FRIENDS, 'readonly');
+      const req = tx.objectStore(STORES.FRIENDS).getAll();
+      req.onsuccess = () => resolve((req.result as FriendEntry[]) || []);
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveInboxNotificationOffline(notif: UserInboxNotification): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORES.INBOX, 'readwrite');
+    tx.objectStore(STORES.INBOX).put(notif);
+  } catch {
+    // ignore
+  }
+}
+
+export async function getInboxNotificationsOffline(): Promise<UserInboxNotification[]> {
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORES.INBOX, 'readonly');
+      const req = tx.objectStore(STORES.INBOX).getAll();
+      req.onsuccess = () => resolve((req.result as UserInboxNotification[]) || []);
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
   }
 }
 
@@ -222,17 +374,62 @@ export async function getMetaOffline<T>(key: string): Promise<T | null> {
   }
 }
 
+export async function saveAssetBlobOffline(url: string, blob: Blob): Promise<void> {
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORES.ASSETS, 'readwrite');
+    tx.objectStore(STORES.ASSETS).put({
+      url,
+      blob,
+      mimeType: blob.type || 'image/jpeg',
+      savedAt: Date.now(),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function getAssetBlobOffline(url: string): Promise<Blob | null> {
+  try {
+    const db = await openOfflineDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(STORES.ASSETS, 'readonly');
+      const req = tx.objectStore(STORES.ASSETS).get(url);
+      req.onsuccess = () => {
+        const result = req.result as { blob?: Blob } | undefined;
+        resolve(result?.blob instanceof Blob ? result.blob : null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
 export async function clearOfflineCache(): Promise<void> {
   try {
     const db = await openOfflineDb();
     const tx = db.transaction(
-      [STORES.COURSES, STORES.MESSAGES, STORES.HIGHLIGHTS, STORES.WHITEBOARDS],
+      [
+        STORES.COURSES,
+        STORES.MESSAGES,
+        STORES.HIGHLIGHTS,
+        STORES.WHITEBOARDS,
+        STORES.CONVERSATIONS,
+        STORES.CONVERSATION_MESSAGES,
+        STORES.FRIENDS,
+        STORES.INBOX,
+      ],
       'readwrite',
     );
     tx.objectStore(STORES.COURSES).clear();
     tx.objectStore(STORES.MESSAGES).clear();
     tx.objectStore(STORES.HIGHLIGHTS).clear();
     tx.objectStore(STORES.WHITEBOARDS).clear();
+    tx.objectStore(STORES.CONVERSATIONS).clear();
+    tx.objectStore(STORES.CONVERSATION_MESSAGES).clear();
+    tx.objectStore(STORES.FRIENDS).clear();
+    tx.objectStore(STORES.INBOX).clear();
   } catch {
     // ignore
   }

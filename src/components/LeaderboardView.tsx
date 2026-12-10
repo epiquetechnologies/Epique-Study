@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { Award, Crown, Flame, Globe, LogIn, Medal } from 'lucide-react';
 import type { LeaderboardEntry } from '../types/study';
 import { rankLeaderboard } from '../utils/analytics';
+import { useCachedAsset } from '../utils/offlineAssets';
 
 interface LeaderboardViewProps {
   entries: LeaderboardEntry[];
@@ -12,7 +13,7 @@ interface LeaderboardViewProps {
   hasRemoteEntries: boolean;
 }
 
-const LEADERBOARD_ART = '/src/assets/images/leaderboard_podium_minimal_1796665373827.jpg';
+const LEADERBOARD_ART = '/assets/images/leaderboard_podium_minimal_1796665373827.jpg';
 
 const PODIUM_POSITIONS = [
   {
@@ -61,6 +62,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   hasRemoteEntries,
 }) => {
   const [imgError, setImgError] = useState(false);
+  const cachedLeaderboardArt = useCachedAsset(LEADERBOARD_ART);
 
   const ranked = useMemo(() => rankLeaderboard(entries), [entries]);
   const topThree = ranked.slice(0, 3);
@@ -101,7 +103,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           <div className="relative aspect-[16/10] sm:aspect-[16/8.2] w-full rounded-[16px] overflow-hidden bg-[#ECECEF] dark:bg-[#141418]">
             {!imgError ? (
               <img
-                src={LEADERBOARD_ART}
+                src={cachedLeaderboardArt}
                 alt="Minimalist stepped scholar podium"
                 referrerPolicy="no-referrer"
                 onError={() => setImgError(true)}

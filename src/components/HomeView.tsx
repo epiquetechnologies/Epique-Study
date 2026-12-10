@@ -21,6 +21,7 @@ import {
 import type { Course, CourseSortOption, SyllabusBoard } from '../types/study';
 import { HERO_ARTWORK } from '../data/seedCourses';
 import { getSubjectArtwork } from '../data/subjectArtwork';
+import { useCachedAsset } from '../utils/offlineAssets';
 
 interface HomeViewProps {
   courses: Course[];
@@ -76,6 +77,15 @@ function formatRelativeDay(ts: number): string {
   if (diffDays === 1) return 'Yesterday';
   return `${diffDays}d ago`;
 }
+
+const CachedCoverImage: React.FC<{
+  src: string;
+  alt: string;
+  className?: string;
+}> = ({ src, alt, className }) => {
+  const localSrc = useCachedAsset(src);
+  return <img src={localSrc} alt={alt} referrerPolicy="no-referrer" className={className} />;
+};
 
 export const HomeView: React.FC<HomeViewProps> = ({
   courses,
@@ -335,10 +345,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="col-span-4 sm:col-span-5 lg:col-span-4">
           <div className="rounded-[16px] sm:rounded-[18px] bg-white/10 p-1.5 sm:p-2">
             <div className="aspect-square sm:aspect-[16/10] w-full rounded-[12px] sm:rounded-[13px] overflow-hidden bg-neutral-900">
-              <img
+              <CachedCoverImage
                 src={HERO_ARTWORK}
                 alt="Epique Study Studio geometric notebook, prism, and compass"
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover rounded-[12px] sm:rounded-[13px]"
               />
             </div>
@@ -587,10 +596,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   >
                     <div className="p-1.5 sm:p-2.5 pb-0">
                       <div className="relative aspect-[16/10] sm:aspect-[4/3] w-full rounded-[12px] sm:rounded-[18px] overflow-hidden bg-neutral-100 dark:bg-[#222227]">
-                        <img
+                        <CachedCoverImage
                           src={imgSrc}
                           alt={`${course.title} cover illustration`}
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover rounded-[12px] sm:rounded-[18px] group-hover:scale-[1.04] transition-transform duration-300"
                         />
                       </div>

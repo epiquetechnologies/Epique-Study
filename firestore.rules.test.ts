@@ -20,12 +20,23 @@ test('all blueprint collections have matching rules blocks', () => {
   assert.ok(paths.includes('/users/{userId}/courses/{courseId}/messages/{messageId}'));
   assert.ok(paths.includes('/users/{userId}/highlights/{highlightId}'));
   assert.ok(paths.includes('/leaderboard/{userId}'));
+  assert.ok(paths.includes('/account_directory/{accountId}'));
+  assert.ok(paths.includes('/friend_requests/{requestId}'));
+  assert.ok(paths.includes('/conversations/{conversationId}'));
+  assert.ok(paths.includes('/conversations/{conversationId}/messages/{messageId}'));
+  assert.ok(paths.includes('/announcements/{announcementId}'));
+  assert.ok(paths.includes('/users/{userId}/inbox/{notificationId}'));
 
   assert.match(rules, /match \/users\/\{userId\}/);
   assert.match(rules, /match \/courses\/\{courseId\}/);
   assert.match(rules, /match \/messages\/\{messageId\}/);
   assert.match(rules, /match \/highlights\/\{highlightId\}/);
   assert.match(rules, /match \/leaderboard\/\{userId\}/);
+  assert.match(rules, /match \/account_directory\/\{accountId\}/);
+  assert.match(rules, /match \/friend_requests\/\{requestId\}/);
+  assert.match(rules, /match \/conversations\/\{conversationId\}/);
+  assert.match(rules, /match \/announcements\/\{announcementId\}/);
+  assert.match(rules, /match \/inbox\/\{notificationId\}/);
 });
 
 test('all update blocks enforce validation helpers and affectedKeys allowlists', () => {
@@ -33,6 +44,11 @@ test('all update blocks enforce validation helpers and affectedKeys allowlists',
   assert.match(rules, /isValidCourse\(incoming\(\), userId, courseId\)/);
   assert.match(rules, /isValidHighlight\(incoming\(\), userId, highlightId\)/);
   assert.match(rules, /isValidLeaderboardEntry\(incoming\(\), userId\)/);
+  assert.match(rules, /isValidAccountDirectoryEntry\(incoming\(\), accountId\)/);
+  assert.match(rules, /isValidFriendRequest\(incoming\(\), requestId\)/);
+  assert.match(rules, /isValidConversation\(incoming\(\), conversationId\)/);
+  assert.match(rules, /isValidAnnouncement\(incoming\(\), announcementId\)/);
+  assert.match(rules, /isValidUserInboxNotification\(incoming\(\), userId, notificationId\)/);
   assert.ok(!rules.includes('allow list: if isSignedIn();'));
 });
 
@@ -43,11 +59,21 @@ test('Dirty Dozen constraints: PII isolation, email verification, and size limit
   assert.match(rules, /diagram\.steps\.size\(\) <= 60/);
 });
 
-test('UserProfile supports betaUnlocked and betaCodeHash while keeping legacy mastery optional', () => {
+test('UserProfile supports customization, accountId, betaUnlocked, and optional mastery', () => {
   assert.match(rules, /betaUnlocked/);
   assert.match(rules, /betaCodeHash/);
+  assert.match(rules, /accountId/);
+  assert.match(rules, /targetExam/);
+  assert.ok(blueprint.entities.UserProfile.properties.accountId);
+  assert.ok(blueprint.entities.UserProfile.properties.bio);
+  assert.ok(blueprint.entities.UserProfile.properties.targetExam);
+  assert.ok(blueprint.entities.UserProfile.properties.interests);
   assert.ok(blueprint.entities.UserProfile.properties.betaUnlocked);
   assert.ok(blueprint.entities.UserProfile.properties.betaCodeHash);
   assert.ok(!blueprint.entities.Course.required.includes('mastery'));
   assert.ok(!blueprint.entities.UserProfile.required.includes('masteryAvg'));
+});
+
+test('Storage management rule allows deletion of 7-day expired cloud messages by conversation members', () => {
+  assert.match(rules, /expiresAt <= request\.time/);
 });

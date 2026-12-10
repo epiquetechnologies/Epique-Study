@@ -11,6 +11,7 @@ import {
   Sun,
   Trophy,
   User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -25,9 +26,11 @@ import {
   signOutFirebase,
   subscribeLeaderboard,
   subscribeUserCourses,
+  subscribeUserInbox,
   syncLeaderboardInFirestore,
   testFirestoreConnection,
   updateCourseMetadataInFirestore,
+  updateUserPresence,
   updateUserProfileFields,
   upsertCourseInFirestore,
   upsertUserProfileInFirestore,
@@ -49,13 +52,16 @@ import type {
   LeaderboardEntry,
   NavSection,
   ReferenceImage,
+  SharedStudyResource,
   StudyMessage,
   StudyWidget,
+  SyllabusBoard,
   TextbookSubtopic,
   UserProfile,
 } from './types/study';
 import { computeXpGain } from './utils/analytics';
 import { normalizeDiagramSpec } from './utils/diagramEngine';
+import { prefetchAllCoverAssets } from './utils/offlineAssets';
 import { buildOfflineTutorFallback } from './utils/offlineTutorFallback';
 import {
   clearOfflineCache,
@@ -79,11 +85,14 @@ import {
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
 import { BetaAccessGate } from './components/BetaAccessGate';
 import { BrandLogo } from './components/BrandLogo';
+import { CommunityView } from './components/CommunityView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { ProfileEditModal } from './components/ProfileEditModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ShareResourceModal } from './components/ShareResourceModal';
 import { TutorStudioView } from './components/TutorStudioView';
 
 export class TutorBusyError extends Error {
@@ -97,7 +106,7 @@ export class TutorBusyError extends Error {
 }
 
 const NEW_SESSION_ID = '__new_session__';
-const SWIPE_ORDER: NavSection[] = ['home', 'studio', 'ranks', 'profile'];
+const SWIPE_ORDER: NavSection[] = ['home', 'studio', 'community', 'ranks', 'profile'];
 const GUEST_TRIAL_MS = 5 * 60 * 1000;
 const LS_BETA_TOKEN = 'epique_beta_token';
 const LS_BETA_CODE_HASH = 'epique_beta_code_hash';
@@ -202,6 +211,9 @@ export default function App() {
   });
   const [serverTrialExpired, setServerTrialExpired] = useState(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [shareModalResource, setShareModalResource] = useState<SharedStudyResource | null>(null);
+  const [profileEditOpen, setProfileEditOpen] = useState(false);
+  const [mobileChatOpen, setMobileChatOpen] = useState(false);
 
   const touchStartRef = useRef<{ x: number; y: number; insideBoard: boolean } | null>(null);
   const solvedWidgetIdsRef = useRef<Set<string>>(new Set());
@@ -277,10 +289,33 @@ export default function App() {
     }
     hydrate();
     testFirestoreConnection();
+    prefetchAllCoverAssets(SEED_COURSES.map((c) => c.coverImage)).catch(() => {});
     return () => {
       mounted = false;
     };
   }, []);
+
+  // Online presence heartbeats for Community scholars
+  useEffect(() => {
+    if (profile.isGuest || !profile.uid) return;
+    updateUserPresence(profile.uid, profile.accountId, true).catch(() => {});
+
+    const handleVisibility = () => {
+      updateUserPresence(profile.uid, profile.accountId, document.visibilityState === 'visible').catch(() => {});
+    };
+    const handleUnload = () => {
+      updateUserPresence(profile.uid, profile.accountId, false).catch(() => {});
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [profile.isGuest, profile.uid, profile.accountId]);
 
   // Reconcile stored Beta token against server on mount (preserves offline usability)
   useEffect(() => {
@@ -331,6 +366,42 @@ export default function App() {
     }, 5000);
     return () => window.clearInterval(id);
   }, [profile.isGuest, betaToken, trialStartedAt]);
+
+
+
+  const handleCommunityAiQuery = useCallback(
+    async (
+      prompt: string,
+      context?: { subject?: string; syllabus?: SyllabusBoard },
+    ): Promise<{ text: string }> => {
+      const resp = await fetch('/api/ai/tutor', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(betaTokenRef.current ? { 'x-beta-token': betaTokenRef.current } : {}),
+          ...(!profileRef.current.isGuest ? { 'x-user-uid': profileRef.current.uid } : {}),
+        },
+        body: JSON.stringify({
+          prompt,
+          subject: context?.subject || 'General',
+          syllabus: context?.syllabus || settingsRef.current.syllabus,
+          toneRatio: settingsRef.current.toneRatio ?? 35,
+          aiReliabilityMode: settingsRef.current.aiReliabilityMode || 'adaptive',
+          autoDrawDiagrams: false,
+        }),
+      });
+      const data = await parseJsonSafe<{
+        replyMarkdown?: string;
+        text?: string;
+        error?: string;
+      }>(resp);
+      if (!resp.ok) {
+        throw new Error(data.error || 'Epique AI Tutor is temporarily unavailable.');
+      }
+      return { text: data.replyMarkdown || data.text || 'Study guidance processed.' };
+    },
+    [],
+  );
 
   useEffect(() => {
     let active = true;
@@ -486,6 +557,7 @@ export default function App() {
           coursesRef.current = merged;
           setCourses(merged);
           saveCoursesOffline(merged);
+          prefetchAllCoverAssets(merged.map((c) => c.coverImage)).catch(() => {});
         }
       },
       (err) => console.warn('Course sync warning:', err.message),
@@ -1240,38 +1312,45 @@ export default function App() {
     [],
   );
 
+  const hideMobileDock = section === 'studio' || (section === 'community' && mobileChatOpen);
+
   return (
     <ErrorBoundary>
       <div
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
-        className="min-h-screen flex flex-col bg-[#F4F4F6] dark:bg-[#0B0B0D] text-neutral-950 dark:text-neutral-50 transition-colors"
+        className={`${
+          section === 'community' ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+        } flex flex-col bg-[#F4F4F6] dark:bg-[#0B0B0D] text-neutral-950 dark:text-neutral-50 transition-colors`}
       >
-        {/* Minimalist Top Bar with Custom Book BrandLogo & Direct Google Sign-In */}
+        {/* Minimalist Top Bar with Custom Book BrandLogo & Tablet-Safe Compactness */}
         {section !== 'studio' && (
-          <header className="sticky top-0 z-30">
-            <div className="h-[54px] md:h-16 bg-[#F4F4F6]/90 dark:bg-[#0B0B0D]/90 backdrop-blur-xl">
-              <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+          <header className="sticky top-0 z-30 relative shrink-0">
+            <div className="h-[52px] md:h-[60px] bg-[#F4F4F6]/90 dark:bg-[#0B0B0D]/90 backdrop-blur-xl">
+              <div className="max-w-7xl mx-auto h-full px-2.5 sm:px-4 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4">
                 <button
                   type="button"
                   onClick={() => handleSectionSelect('home')}
-                  className="inline-flex items-center gap-2.5 text-base sm:text-lg font-bold tracking-tight text-neutral-950 dark:text-white whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 lg:gap-2.5 text-sm lg:text-lg font-bold tracking-tight text-neutral-950 dark:text-white whitespace-nowrap shrink-0"
                 >
-                  <BrandLogo className="w-8 h-8" />
-                  <span>Epique Study Studio</span>
+                  <BrandLogo className="w-7 h-7 lg:w-8 lg:h-8 shrink-0" />
+                  <span className="md:hidden">Epique Studio</span>
+                  <span className="hidden md:inline lg:hidden">Epique</span>
+                  <span className="hidden lg:inline">Epique Study Studio</span>
                 </button>
 
-                {/* Desktop Segmented Capsule Nav */}
+                {/* Tablet / Desktop Segmented Capsule Nav */}
                 <nav
                   aria-label="Primary navigation"
-                  className="hidden md:flex items-center gap-1 rounded-full bg-white dark:bg-[#16161A] p-1 text-xs font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.04)]"
+                  className="hidden md:flex items-center gap-0.5 lg:gap-1 rounded-full bg-white dark:bg-[#16161A] p-0.5 lg:p-1 text-[11px] lg:text-xs font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.04)] min-w-0 overflow-x-auto no-scrollbar"
                 >
                   {(
                     [
-                      { id: 'home', label: 'Courses' },
-                      { id: 'studio', label: 'Study Studio' },
-                      { id: 'ranks', label: 'Leaderboard' },
-                      { id: 'profile', label: 'Profile' },
+                      { id: 'home', label: 'Courses', tabletLabel: 'Courses' },
+                      { id: 'studio', label: 'Study Studio', tabletLabel: 'Studio' },
+                      { id: 'community', label: 'Community', tabletLabel: 'Circles' },
+                      { id: 'ranks', label: 'Leaderboard', tabletLabel: 'Ranks' },
+                      { id: 'profile', label: 'Profile', tabletLabel: 'Profile' },
                     ] as const
                   ).map((item) => {
                     const active = section === item.id;
@@ -1280,7 +1359,7 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => handleSectionSelect(item.id)}
-                        className={`relative px-4 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 ${
+                        className={`relative px-2.5 lg:px-4 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'text-white dark:text-[#0B0B0D]'
                             : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white'
@@ -1293,22 +1372,23 @@ export default function App() {
                             className="absolute inset-0 rounded-full bg-[#141416] dark:bg-white shadow-xs"
                           />
                         )}
-                        <span className="relative z-10">{item.label}</span>
+                        <span className="relative z-10 lg:hidden">{item.tabletLabel}</span>
+                        <span className="relative z-10 hidden lg:inline">{item.label}</span>
                       </button>
                     );
                   })}
                 </nav>
 
-                {/* Compact Actions: Google Sign-In (with Beta Guest Preview Countdown), Theme Toggle, Settings */}
-                <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {/* Compact Actions: Google Sign-In, Theme Toggle, Settings */}
+                <div className="flex items-center gap-1 lg:gap-2 shrink-0">
                   {profile.isGuest && (
                     <button
                       type="button"
                       onClick={handleSignInGoogle}
                       aria-label="Sign in with Google"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-[11px] sm:text-xs font-semibold shadow-xs hover:opacity-90 transition-opacity whitespace-nowrap"
+                      className="inline-flex items-center gap-1 lg:gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 lg:px-3 py-1.5 text-[11px] lg:text-xs font-semibold shadow-xs hover:opacity-90 transition-opacity whitespace-nowrap"
                     >
-                      <LogIn className="w-3.5 h-3.5" />
+                      <LogIn className="w-3.5 h-3.5 shrink-0" />
                       <span>
                         {betaToken && trialStartedAt > 0
                           ? `Sign in · ${formatCompactCountdown(trialRemainingMs)}`
@@ -1325,12 +1405,12 @@ export default function App() {
                       })
                     }
                     aria-label="Toggle light or dark theme"
-                    className="w-9 h-9 rounded-full bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 inline-flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:opacity-85 transition-opacity"
+                    className="w-8 h-8 lg:w-9 lg:h-9 rounded-full bg-white dark:bg-[#16161A] text-neutral-700 dark:text-neutral-200 inline-flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:opacity-85 transition-opacity shrink-0"
                   >
                     {settings.theme === 'dark' ? (
-                      <Sun className="w-4 h-4" />
+                      <Sun className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
                     ) : (
-                      <Moon className="w-4 h-4" />
+                      <Moon className="w-3.5 h-3.5 lg:w-4 lg:h-4" />
                     )}
                   </button>
 
@@ -1338,19 +1418,19 @@ export default function App() {
                     type="button"
                     onClick={() => setSettingsOpen(true)}
                     aria-label="Open Studio Settings"
-                    className="inline-flex items-center gap-2 rounded-full bg-white dark:bg-[#16161A] pl-1.5 pr-3 py-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
+                    className="inline-flex items-center justify-center gap-1.5 lg:gap-2 rounded-full bg-white dark:bg-[#16161A] w-8 h-8 lg:w-auto lg:pl-1.5 lg:pr-3 lg:py-1.5 text-xs font-semibold text-neutral-900 dark:text-neutral-100 shadow-[0_2px_10px_rgba(0,0,0,0.04)] hover:opacity-85 transition-opacity whitespace-nowrap shrink-0"
                   >
                     <span className="w-6 h-6 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center text-[11px] font-bold">
                       {profile.displayName.charAt(0).toUpperCase()}
                     </span>
-                    <Settings className="w-3.5 h-3.5" />
+                    <Settings className="hidden lg:inline w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
             </div>
             <div
               aria-hidden="true"
-              className="pointer-events-none h-5 bg-gradient-to-b from-[#F4F4F6]/90 via-[#F4F4F6]/45 to-transparent dark:from-[#0B0B0D]/90 dark:via-[#0B0B0D]/45 dark:to-transparent"
+              className="pointer-events-none absolute top-full inset-x-0 h-4 bg-gradient-to-b from-[#F4F4F6]/90 via-[#F4F4F6]/45 to-transparent dark:from-[#0B0B0D]/90 dark:via-[#0B0B0D]/45 dark:to-transparent"
             />
           </header>
         )}
@@ -1408,7 +1488,9 @@ export default function App() {
           className={
             section === 'studio'
               ? 'flex-1 w-full p-0 overflow-hidden'
-              : 'flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-1 md:pt-3'
+              : section === 'community'
+                ? 'flex-1 min-h-0 w-full max-w-7xl mx-auto px-2 sm:px-5 lg:px-6 pt-1 pb-2 md:pb-4 overflow-hidden flex flex-col'
+                : 'flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-1 md:pt-3'
           }
         >
           <AnimatePresence initial={false} mode="wait">
@@ -1418,7 +1500,11 @@ export default function App() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0.94, y: -4 }}
               transition={{ duration: 0.14, ease: 'easeOut' }}
-              className={section === 'studio' ? 'h-full' : undefined}
+              className={
+                section === 'studio' || section === 'community'
+                  ? 'flex-1 min-h-0 h-full flex flex-col'
+                  : undefined
+              }
             >
               {section === 'home' && (
                 <HomeView
@@ -1473,6 +1559,20 @@ export default function App() {
                 />
               )}
 
+              {section === 'community' && (
+                <CommunityView
+                  currentUser={profile}
+                  courses={courses}
+                  activeCourseId={activeCourse.id}
+                  onOpenCourse={handleSelectCourse}
+                  onAskAi={handleCommunityAiQuery}
+                  onOpenShareModal={(res) => setShareModalResource(res)}
+                  onOpenProfileEdit={() => setProfileEditOpen(true)}
+                  onSignInGoogle={handleSignInGoogle}
+                  onMobileChatFocusChange={setMobileChatOpen}
+                />
+              )}
+
               {section === 'ranks' && (
                 <LeaderboardView
                   entries={combinedLeaderboard}
@@ -1496,6 +1596,7 @@ export default function App() {
                     const updated = courses.map((c) => ({ ...c, offlineCached: true }));
                     setCourses(updated);
                     await saveCoursesOffline(updated);
+                    await prefetchAllCoverAssets(updated.map((c) => c.coverImage));
                   }}
                   onClearOffline={async () => {
                     await clearOfflineCache();
@@ -1507,6 +1608,7 @@ export default function App() {
                     setHighlights(SEED_HIGHLIGHTS);
                   }}
                   authError={authError}
+                  onOpenProfileEdit={() => setProfileEditOpen(true)}
                 />
               )}
             </motion.div>
@@ -1514,7 +1616,7 @@ export default function App() {
         </main>
 
         {/* Minimalist Compact Desktop Footer */}
-        {section !== 'studio' && (
+        {section !== 'studio' && section !== 'community' && (
           <footer className="hidden md:block bg-gradient-to-b from-transparent via-[#F4F4F6]/80 to-[#F4F4F6] dark:via-[#0B0B0D]/80 dark:to-[#0B0B0D] pt-6">
             <div className="max-w-7xl mx-auto px-6 py-5 flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400">
               <span className="font-semibold text-neutral-700 dark:text-neutral-300">
@@ -1555,7 +1657,7 @@ export default function App() {
         )}
 
         {/* Bottom Vertical Foggy Outro Veil & Floating Mobile Pill Tab Bar */}
-        {section !== 'studio' && (
+        {!hideMobileDock && (
           <>
             <div
               aria-hidden="true"
@@ -1563,13 +1665,14 @@ export default function App() {
             />
             <nav
               aria-label="Mobile section navigation"
-              className="md:hidden fixed bottom-3.5 left-7 right-7 mx-auto z-30 w-auto max-w-[300px] h-[46px] p-1 rounded-full bg-white/92 dark:bg-[#18181D]/92 shadow-[0_10px_30px_rgba(0,0,0,0.13)] backdrop-blur-xl"
+              className="md:hidden fixed bottom-3.5 left-5 right-5 mx-auto z-30 w-auto max-w-[350px] h-[46px] p-1 rounded-full bg-white/92 dark:bg-[#18181D]/92 shadow-[0_10px_30px_rgba(0,0,0,0.13)] backdrop-blur-xl"
             >
               <div className="flex items-center justify-between h-full gap-1">
                 {(
                   [
                     { id: 'home', label: 'Home', icon: Home },
                     { id: 'studio', label: 'Studio', icon: Sparkles },
+                    { id: 'community', label: 'Circles', icon: Users },
                     { id: 'ranks', label: 'Ranks', icon: Trophy },
                     { id: 'profile', label: 'Profile', icon: UserIcon },
                   ] as const
@@ -1583,7 +1686,7 @@ export default function App() {
                       aria-label={label}
                       className={`relative h-full rounded-full flex items-center justify-center transition-colors ${
                         active
-                          ? 'flex-none px-3.5 gap-1.5 text-white dark:text-[#0B0B0D]'
+                          ? 'flex-none px-3 gap-1 text-white dark:text-[#0B0B0D]'
                           : 'flex-1 text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
                       }`}
                     >
@@ -1594,9 +1697,9 @@ export default function App() {
                           className="absolute inset-0 rounded-full bg-[#141416] dark:bg-white shadow-xs"
                         />
                       )}
-                      <Icon className="relative z-10 w-[16px] h-[16px] shrink-0" />
+                      <Icon className="relative z-10 w-[15px] h-[15px] shrink-0" />
                       {active && (
-                        <span className="relative z-10 text-[11px] font-semibold leading-none tracking-tight whitespace-nowrap">
+                        <span className="relative z-10 text-[10px] font-semibold leading-none tracking-tight whitespace-nowrap">
                           {label}
                         </span>
                       )}
@@ -1617,6 +1720,28 @@ export default function App() {
           isGuest={profile.isGuest}
           betaUnlocked={isBetaActivated}
           guestTrialRemainingMs={profile.isGuest && betaToken && trialStartedAt > 0 ? trialRemainingMs : null}
+        />
+
+
+
+        <ShareResourceModal
+          currentUser={profile}
+          resource={shareModalResource}
+          isOpen={Boolean(shareModalResource)}
+          onClose={() => setShareModalResource(null)}
+        />
+
+        <ProfileEditModal
+          currentUser={profile}
+          isOpen={profileEditOpen}
+          onClose={() => setProfileEditOpen(false)}
+          onProfileUpdated={(updated) => {
+            setProfile((prev) => {
+              const next = { ...prev, ...updated };
+              saveLocalProfileSnapshot(next);
+              return next;
+            });
+          }}
         />
 
         {gateMode && (

@@ -9,10 +9,12 @@ import {
   Flame,
   LogIn,
   LogOut,
+  Pencil,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
 import type { Course, HighlightNote, UserProfile } from '../types/study';
+import { generateScholarAccountId } from '../firebase';
 import {
   calculateXpTrajectory,
   forecastCourseReview,
@@ -29,6 +31,7 @@ interface AnalyticsProfileViewProps {
   onCacheAllOffline: () => Promise<void>;
   onClearOffline: () => Promise<void>;
   authError: string | null;
+  onOpenProfileEdit?: () => void;
 }
 
 type ProfileDropdown = 'analytics' | 'highlights' | 'storage' | null;
@@ -78,6 +81,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
   onCacheAllOffline,
   onClearOffline,
   authError,
+  onOpenProfileEdit,
 }) => {
   const [openPanel, setOpenPanel] = useState<ProfileDropdown>('analytics');
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
@@ -181,25 +185,65 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
       {/* Compact Profile Identity Card */}
       <section className="rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.045)] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center text-lg font-bold shrink-0">
-            {profile.displayName.charAt(0).toUpperCase()}
+          <div className="w-12 h-12 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center text-xl font-bold shrink-0">
+            {profile.avatarUrl && profile.avatarUrl.length <= 4
+              ? profile.avatarUrl
+              : profile.displayName.charAt(0).toUpperCase()}
           </div>
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold text-neutral-950 dark:text-white truncate">
-              {profile.displayName}
-            </h1>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-xl font-bold text-neutral-950 dark:text-white truncate">
+                {profile.displayName}
+              </h1>
+              {(() => {
+                const scholarId = profile.accountId || generateScholarAccountId(profile.uid);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => copyExcerpt('scholar_account_id', scholarId)}
+                    title="Copy Scholar ID"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-digits font-semibold bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200/70 dark:hover:bg-[#2C2C34] transition-colors"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                    <span>{scholarId}</span>
+                    {copiedId === 'scholar_account_id' ? (
+                      <Check className="w-3 h-3 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3 h-3 text-neutral-400" />
+                    )}
+                  </button>
+                );
+              })()}
+            </div>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              {profile.targetExam ? `${profile.targetExam} Scholar` : 'General Scholar'} •{' '}
               {profile.isGuest ? 'Guest Beta Preview · Local Sync' : 'Google Synced · Cloud Active'}
             </p>
+            {profile.bio && (
+              <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1 line-clamp-1 italic">
+                "{profile.bio}"
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {onOpenProfileEdit && (
+            <button
+              type="button"
+              onClick={onOpenProfileEdit}
+              className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-[#16161A] px-3.5 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors shadow-xs"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Customize</span>
+            </button>
+          )}
+
           {profile.isGuest ? (
             <button
               type="button"
               onClick={onSignInGoogle}
-              className="inline-flex items-center gap-2 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shadow-xs"
             >
               <LogIn className="w-3.5 h-3.5" />
               Sign in with Google
