@@ -31,6 +31,7 @@ import {
   normalizeDiagramSpec,
   PRESET_DIAGRAMS,
 } from '../utils/diagramEngine';
+import { saveFileCrossPlatform } from '../utils/mobileServices';
 
 interface LiveWhiteboardProps {
   diagram: DiagramSpec | null;
@@ -908,10 +909,12 @@ export const LiveWhiteboard: React.FC<LiveWhiteboardProps> = ({
   const handleDownloadBoard = async () => {
     const dataUrl = await exportCombinedPng();
     if (!dataUrl) return;
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `${(activeDiagram?.title || 'whiteboard').toLowerCase().replace(/\s+/g, '_')}.png`;
-    a.click();
+    const fileName = `${(activeDiagram?.title || 'whiteboard').toLowerCase().replace(/[^a-z0-9]+/g, '_')}.png`;
+    saveFileCrossPlatform({
+      fileName,
+      mimeType: 'image/png',
+      dataUrlOrBase64: dataUrl,
+    });
   };
 
   const handleAskAi = async () => {

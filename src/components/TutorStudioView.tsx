@@ -45,6 +45,7 @@ import { apiUrl, isNativeAndroid } from '../utils/api';
 import {
   nativeSearchResources,
   nativeSpeakWithAndroidTts,
+  nativeStartVoiceInput,
   nativeStopAndroidTts,
   nativeTtsRequest,
 } from '../utils/mobileServices';
@@ -419,6 +420,43 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   }, [course.id, messages.length, isBusy]);
 
   useEffect(() => {
+    window.__epiqueCloseActiveOverlay = () => {
+      if (zoomImageUrl) {
+        setZoomImageUrl(null);
+        return true;
+      }
+      if (resourcesOpen) {
+        setResourcesOpen(false);
+        return true;
+      }
+      if (flashcardsOpen) {
+        setFlashcardsOpen(false);
+        return true;
+      }
+      if (renameOpen) {
+        setRenameOpen(false);
+        return true;
+      }
+      if (actionsMenuOpen) {
+        setActionsMenuOpen(false);
+        return true;
+      }
+      if (historyOpen) {
+        setHistoryOpen(false);
+        return true;
+      }
+      if (boardOpen) {
+        setBoardOpen(false);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      window.__epiqueCloseActiveOverlay = null;
+    };
+  }, [zoomImageUrl, resourcesOpen, flashcardsOpen, renameOpen, actionsMenuOpen, historyOpen, boardOpen]);
+
+  useEffect(() => {
     return () => {
       if (audioRef.current) {
         audioRef.current.pause();
@@ -540,6 +578,24 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
       }
       setIsListening(false);
       return;
+    }
+
+    if (isNativeAndroid()) {
+      setIsListening(true);
+      const started = nativeStartVoiceInput(
+        (transcript) => {
+          setIsListening(false);
+          setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+        },
+        (errMsg) => {
+          setIsListening(false);
+          if (errMsg) setErrorMsg(errMsg);
+        },
+      );
+      if (started) {
+        return;
+      }
+      setIsListening(false);
     }
 
     const SpeechRec =

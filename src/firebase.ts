@@ -19,9 +19,13 @@ declare global {
       fetchExternalJson?: (reqId: string, url: string) => void;
       speakNativeText?: (text: string, rate: number) => boolean;
       stopNativeSpeech?: () => void;
+      saveBase64File?: (fileName: string, mimeType: string, base64OrDataUrl: string) => boolean;
+      startNativeVoiceInput?: () => void;
     };
     __epiqueNativeGoogleCallback?: ((idToken: string | null, error: string | null) => void) | null;
+    __epiqueNativeVoiceCallback?: ((transcript: string | null, error: string | null) => void) | null;
     __epiqueHandleAndroidBack?: (() => boolean) | null;
+    __epiqueCloseActiveOverlay?: (() => boolean) | null;
     __epiqueNativeResolve?: ((reqId: string, payload: string) => void) | null;
     __epiqueNativeReject?: ((reqId: string, errorMsg: string) => void) | null;
   }

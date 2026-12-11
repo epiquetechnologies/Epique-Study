@@ -312,6 +312,9 @@ export default function App() {
         setShareModalResource(null);
         return true;
       }
+      if (typeof window.__epiqueCloseActiveOverlay === 'function' && window.__epiqueCloseActiveOverlay()) {
+        return true;
+      }
       if (mobileChatOpen) {
         setMobileChatOpen(false);
         return true;
@@ -1432,7 +1435,13 @@ export default function App() {
       >
         {/* Minimalist Top Bar with Custom Book BrandLogo & Tablet-Safe Compactness */}
         {section !== 'studio' && (
-          <header className="sticky top-0 z-30 relative shrink-0">
+          <header
+            className={
+              section === 'community' && mobileChatOpen
+                ? 'hidden md:block sticky top-0 z-30 relative shrink-0'
+                : 'sticky top-0 z-30 relative shrink-0'
+            }
+          >
             <div className="h-[52px] md:h-[60px] bg-[#F4F4F6]/[0.98] dark:bg-[#0B0B0D]/[0.98] md:bg-[#F4F4F6]/90 md:dark:bg-[#0B0B0D]/90 md:backdrop-blur-xl">
               <div className="max-w-7xl mx-auto h-full px-2.5 sm:px-4 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4">
                 <button

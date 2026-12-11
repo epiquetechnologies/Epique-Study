@@ -1,5 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { registerLoraPdfFont } from './loraPdfFont';
+import { saveFileCrossPlatform } from './mobileServices';
+import { isNativeAndroid } from './api';
 
 interface DocSection {
   number: string;
@@ -297,5 +299,12 @@ export async function exportAppDocumentationPdf(): Promise<void> {
     );
   }
 
-  doc.save('Epique_Study_Studio_Documentation.pdf');
+  const fileName = 'Epique_Study_Studio_Documentation.pdf';
+  if (isNativeAndroid()) {
+    const dataUri = doc.output('datauristring');
+    if (saveFileCrossPlatform({ fileName, mimeType: 'application/pdf', dataUrlOrBase64: dataUri })) {
+      return;
+    }
+  }
+  doc.save(fileName);
 }

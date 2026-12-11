@@ -95,6 +95,8 @@ import {
   getFriendsOffline,
 } from '../utils/offlineDb';
 import { isImageAvatar } from '../utils/avatar';
+import { isNativeAndroid } from '../utils/api';
+import { saveFileCrossPlatform } from '../utils/mobileServices';
 import { MarkdownMath } from './MarkdownMath';
 import { SUBJECTS, SYLLABUS_BOARDS } from './HomeView';
 
@@ -376,6 +378,64 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     onMobileChatFocusChange?.(Boolean(selectedConvId));
     return () => onMobileChatFocusChange?.(false);
   }, [selectedConvId, onMobileChatFocusChange]);
+
+  // Register Android Hardware Back overlay/chat handler
+  useEffect(() => {
+    window.__epiqueCloseActiveOverlay = () => {
+      if (lightboxImageUrl) {
+        setLightboxImageUrl(null);
+        return true;
+      }
+      if (showCoursePickerModal) {
+        setShowCoursePickerModal(false);
+        return true;
+      }
+      if (forwardingMsg) {
+        setForwardingMsg(null);
+        return true;
+      }
+      if (showGroupInfoModal) {
+        setShowGroupInfoModal(false);
+        return true;
+      }
+      if (showCreateGroupModal) {
+        setShowCreateGroupModal(false);
+        return true;
+      }
+      if (showAttachMenu) {
+        setShowAttachMenu(false);
+        return true;
+      }
+      if (activeMsgMenuId || activeReactionMsgId) {
+        setActiveMsgMenuId(null);
+        setActiveReactionMsgId(null);
+        return true;
+      }
+      if (chatSearchOpen) {
+        setChatSearchOpen(false);
+        return true;
+      }
+      if (selectedConvId) {
+        setSelectedConvId(null);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      window.__epiqueCloseActiveOverlay = null;
+    };
+  }, [
+    lightboxImageUrl,
+    showCoursePickerModal,
+    forwardingMsg,
+    showGroupInfoModal,
+    showCreateGroupModal,
+    showAttachMenu,
+    activeMsgMenuId,
+    activeReactionMsgId,
+    chatSearchOpen,
+    selectedConvId,
+  ]);
 
   // 1. Offline Hydration + Real-time Cloud Subscriptions (gated strictly on live Firebase Auth)
   useEffect(() => {
@@ -2541,6 +2601,16 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                                             key={att.id}
                                             href={srcUrl || '#'}
                                             download={att.name || 'document'}
+                                            onClick={(e) => {
+                                              if (isNativeAndroid() && srcUrl && srcUrl.startsWith('data:')) {
+                                                e.preventDefault();
+                                                saveFileCrossPlatform({
+                                                  fileName: att.name || 'document',
+                                                  mimeType: att.mimeType || 'application/octet-stream',
+                                                  dataUrlOrBase64: srcUrl,
+                                                });
+                                              }
+                                            }}
                                             className={`flex items-center gap-2.5 p-2.5 rounded-2xl text-xs transition-opacity hover:opacity-85 ${
                                               isMine
                                                 ? 'bg-white/12 dark:bg-black/8'

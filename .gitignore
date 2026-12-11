@@ -10,6 +10,7 @@ coverage/
 
 # Android build outputs & binary artifacts
 *.apk
+!main.apk
 *.aar
 *.aab
 apk/

@@ -1,18 +1,30 @@
 package com.epiquetechnologies.epiquestudystudio;
 
+import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
+import android.util.Base64;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -33,12 +45,15 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
@@ -77,6 +92,22 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean nativeTtsReady = false;
     private boolean currentDarkTheme = false;
     private int lastBottomInset = -1;
+
+    private final ActivityResultLauncher<Intent> nativeVoiceLauncher =
+        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (result.getResultCode() == RESULT_OK && result.getData() != null) {
+                ArrayList<String> matches = result.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {
+                    emitNativeVoiceResult(matches.get(0).trim(), null);
+                    return;
+                }
+            }
+            if (result.getResultCode() == RESULT_CANCELED) {
+                emitNativeVoiceResult(null, "cancelled");
+            } else {
+                emitNativeVoiceResult(null, "Could not capture speech. Please try again.");
+            }
+        });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -140,6 +171,19 @@ public class MainActivity extends BridgeActivity {
                 ws.setDisplayZoomControls(false);
             }
             webView.addJavascriptInterface(new EpiqueAndroidBridge(), "EpiqueAndroid");
+            webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+                if (url == null) return;
+                if (url.startsWith("data:")) {
+                    String safeMime = (mimetype != null && !mimetype.trim().isEmpty()) ? mimetype.trim() : "application/octet-stream";
+                    saveDataUrlToDownloads("epique_study_export", safeMime, url);
+                } else if (url.startsWith("https://") || url.startsWith("http://")) {
+                    try {
+                        Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                        startActivity(viewIntent);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
         }
 
         applySystemBarTheme(currentDarkTheme);
@@ -227,6 +271,77 @@ public class MainActivity extends BridgeActivity {
             String script = "window.__epiqueNativeGoogleCallback && window.__epiqueNativeGoogleCallback(" + tokenArg + "," + errorArg + ");";
             getBridge().getWebView().evaluateJavascript(script, null);
         });
+    }
+
+    private void emitNativeVoiceResult(String transcript, String errorMessage) {
+        runOnUiThread(() -> {
+            if (getBridge() == null || getBridge().getWebView() == null) return;
+            String textArg = transcript != null ? JSONObject.quote(transcript) : "null";
+            String errorArg = errorMessage != null ? JSONObject.quote(errorMessage) : "null";
+            String script = "window.__epiqueNativeVoiceCallback && window.__epiqueNativeVoiceCallback(" + textArg + "," + errorArg + ");";
+            getBridge().getWebView().evaluateJavascript(script, null);
+        });
+    }
+
+    private boolean saveDataUrlToDownloads(String fileName, String mimeType, String base64OrDataUrl) {
+        if (base64OrDataUrl == null || base64OrDataUrl.trim().isEmpty()) return false;
+        try {
+            String raw = base64OrDataUrl.trim();
+            int commaIdx = raw.indexOf(',');
+            if (raw.startsWith("data:") && commaIdx >= 0) {
+                raw = raw.substring(commaIdx + 1);
+            }
+            byte[] decoded = Base64.decode(raw, Base64.DEFAULT);
+            if (decoded == null || decoded.length == 0) return false;
+
+            String safeName = (fileName != null && !fileName.trim().isEmpty())
+                ? fileName.trim().replaceAll("[^a-zA-Z0-9._-]", "_")
+                : "epique_study_export";
+            String safeMime = (mimeType != null && !mimeType.trim().isEmpty())
+                ? mimeType.trim()
+                : "application/octet-stream";
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = getContentResolver();
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                values.put(MediaStore.Downloads.MIME_TYPE, safeMime);
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return false;
+
+                try (OutputStream os = resolver.openOutputStream(uri)) {
+                    if (os == null) return false;
+                    os.write(decoded);
+                    os.flush();
+                }
+
+                values.clear();
+                values.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(uri, values, null, null);
+            } else {
+                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (dir == null) dir = getFilesDir();
+                if (!dir.exists()) dir.mkdirs();
+                File outFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(decoded);
+                    fos.flush();
+                }
+            }
+
+            runOnUiThread(() ->
+                Toast.makeText(MainActivity.this, "Saved to Downloads: " + safeName, Toast.LENGTH_LONG).show()
+            );
+            return true;
+        } catch (Exception ex) {
+            runOnUiThread(() ->
+                Toast.makeText(MainActivity.this, "Could not save file: " + ex.getMessage(), Toast.LENGTH_SHORT).show()
+            );
+            return false;
+        }
     }
 
     private void resolveNativeRequest(String reqId, String payload) {
@@ -544,6 +659,28 @@ public class MainActivity extends BridgeActivity {
                         nativeTts.stop();
                     }
                 } catch (Exception ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean saveBase64File(String fileName, String mimeType, String base64OrDataUrl) {
+            return saveDataUrlToDownloads(fileName, mimeType, base64OrDataUrl);
+        }
+
+        @JavascriptInterface
+        public void startNativeVoiceInput() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault());
+                    intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your study question...");
+                    nativeVoiceLauncher.launch(intent);
+                } catch (ActivityNotFoundException ex) {
+                    emitNativeVoiceResult(null, "Speech recognition app unavailable on this device.");
+                } catch (Exception ex) {
+                    emitNativeVoiceResult(null, "Voice input unavailable right now.");
                 }
             });
         }

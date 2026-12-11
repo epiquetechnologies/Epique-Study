@@ -295,10 +295,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
         className="grid grid-cols-12 gap-3 sm:gap-5 items-center rounded-[22px] sm:rounded-[24px] bg-[#141416] dark:bg-[#16161A] text-white p-3.5 sm:p-5 shadow-[0_10px_28px_rgba(0,0,0,0.09)]"
       >
         <div className="col-span-8 sm:col-span-7 lg:col-span-8 space-y-2">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-medium text-neutral-200">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] sm:text-[11px] font-medium text-neutral-200 whitespace-nowrap max-w-full">
             <span>{syllabus} Edition</span>
             <span>·</span>
-            <span>Interactive Whiteboard</span>
+            <span className="sm:hidden">Whiteboard</span>
+            <span className="hidden sm:inline">Interactive Whiteboard</span>
           </div>
 
           <h2 className="text-sm sm:text-xl lg:text-2xl font-bold tracking-tight leading-snug text-balance">

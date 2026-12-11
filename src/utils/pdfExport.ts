@@ -2,6 +2,8 @@ import { jsPDF } from 'jspdf';
 import type { StudyMessage } from '../types/study';
 import { stripLatexToReadableText } from './latexUtils';
 import { registerLoraPdfFont } from './loraPdfFont';
+import { saveFileCrossPlatform } from './mobileServices';
+import { isNativeAndroid } from './api';
 
 export function markdownToPlainPdfText(md: string): string {
   return stripLatexToReadableText(md);
@@ -271,7 +273,14 @@ export async function exportStudyToPdf(params: {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '')
     .slice(0, 64);
-  doc.save(`${safeSlug || 'epique-study-studio'}.pdf`);
+  const fileName = `${safeSlug || 'epique-study-studio'}.pdf`;
+  if (isNativeAndroid()) {
+    const dataUri = doc.output('datauristring');
+    if (saveFileCrossPlatform({ fileName, mimeType: 'application/pdf', dataUrlOrBase64: dataUri })) {
+      return;
+    }
+  }
+  doc.save(fileName);
 }
 
 export async function shareStudySession(params: {

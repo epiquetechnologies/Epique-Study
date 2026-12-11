@@ -469,3 +469,66 @@ export function nativeStopAndroidTts(): void {
     }
   }
 }
+
+export function saveFileCrossPlatform(params: {
+  fileName: string;
+  mimeType: string;
+  dataUrlOrBase64: string;
+}): boolean {
+  const { fileName, mimeType, dataUrlOrBase64 } = params;
+  if (typeof window === 'undefined' || !dataUrlOrBase64) return false;
+
+  if (isNativeAndroid() && typeof window.EpiqueAndroid?.saveBase64File === 'function') {
+    try {
+      // Preserve strict window.EpiqueAndroid receiver for GinJavaBridge
+      if (window.EpiqueAndroid.saveBase64File(fileName, mimeType, dataUrlOrBase64)) {
+        return true;
+      }
+    } catch {
+      // Fall through to browser download
+    }
+  }
+
+  if (typeof document !== 'undefined') {
+    const href = dataUrlOrBase64.startsWith('data:')
+      ? dataUrlOrBase64
+      : `data:${mimeType};base64,${dataUrlOrBase64}`;
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = fileName;
+    a.click();
+    return true;
+  }
+  return false;
+}
+
+export function nativeStartVoiceInput(
+  onTranscript: (text: string) => void,
+  onError?: (errorMsg: string) => void,
+): boolean {
+  if (
+    !isNativeAndroid() ||
+    typeof window === 'undefined' ||
+    typeof window.EpiqueAndroid?.startNativeVoiceInput !== 'function'
+  ) {
+    return false;
+  }
+  window.__epiqueNativeVoiceCallback = (transcript, error) => {
+    window.__epiqueNativeVoiceCallback = null;
+    if (transcript && transcript.trim()) {
+      onTranscript(transcript.trim());
+    } else if (error && error !== 'cancelled') {
+      onError?.(error);
+    } else {
+      onError?.('');
+    }
+  };
+  try {
+    // Preserve strict window.EpiqueAndroid receiver for GinJavaBridge
+    window.EpiqueAndroid.startNativeVoiceInput();
+    return true;
+  } catch {
+    window.__epiqueNativeVoiceCallback = null;
+    return false;
+  }
+}

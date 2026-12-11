@@ -5,8 +5,10 @@ import {
   getNativeCapabilities,
   nativeSearchResources,
   nativeSpeakWithAndroidTts,
+  nativeStartVoiceInput,
   nativeStopAndroidTts,
   nativeTutorRequest,
+  saveFileCrossPlatform,
 } from './mobileServices';
 import { isNativeAndroid } from './api';
 
@@ -18,6 +20,8 @@ type MockBridge = {
   fetchExternalJson: (reqId: string, url: string) => void;
   speakNativeText: (text: string, rate: number) => boolean;
   stopNativeSpeech: () => void;
+  saveBase64File: (fileName: string, mimeType: string, base64OrDataUrl: string) => boolean;
+  startNativeVoiceInput: () => void;
 };
 
 describe('mobileServices & Android GinJavaBridge receiver binding', () => {
@@ -34,6 +38,8 @@ describe('mobileServices & Android GinJavaBridge receiver binding', () => {
   function installStrictGinJavaBridge(handlers?: {
     onGemini?: (reqId: string, model: string, bodyJson: string) => void;
     onExternal?: (reqId: string, url: string) => void;
+    onSaveFile?: (fileName: string, mimeType: string, base64OrDataUrl: string) => boolean;
+    onVoiceInput?: () => void;
   }): MockBridge {
     const win: Record<string, unknown> = {};
     const bridge: MockBridge = {
@@ -67,6 +73,14 @@ describe('mobileServices & Android GinJavaBridge receiver binding', () => {
       },
       stopNativeSpeech() {
         if (this !== bridge) throw new Error("Java bridge method can't be invoked on a non-injected object.");
+      },
+      saveBase64File(fileName: string, mimeType: string, base64OrDataUrl: string) {
+        if (this !== bridge) throw new Error("Java bridge method can't be invoked on a non-injected object.");
+        return handlers?.onSaveFile ? handlers.onSaveFile(fileName, mimeType, base64OrDataUrl) : true;
+      },
+      startNativeVoiceInput() {
+        if (this !== bridge) throw new Error("Java bridge method can't be invoked on a non-injected object.");
+        handlers?.onVoiceInput?.();
       },
     };
     win.EpiqueAndroid = bridge;
@@ -187,5 +201,36 @@ describe('mobileServices & Android GinJavaBridge receiver binding', () => {
 
     const out = await nativeSearchResources('Osmosis');
     assert.equal(out.resources.some((r) => r.title === 'Osmosis'), true);
+  });
+
+  it('routes file saving and voice input strictly through window.EpiqueAndroid', () => {
+    let savedArgs: [string, string, string] | null = null;
+    let voiceTranscript = '';
+    installStrictGinJavaBridge({
+      onSaveFile: (fileName, mimeType, base64OrDataUrl) => {
+        savedArgs = [fileName, mimeType, base64OrDataUrl];
+        return true;
+      },
+      onVoiceInput: () => {
+        const cb = (globalThis.window as unknown as {
+          __epiqueNativeVoiceCallback?: (t: string | null, e: string | null) => void;
+        }).__epiqueNativeVoiceCallback;
+        cb?.('Explain Newton second law', null);
+      },
+    });
+
+    const saved = saveFileCrossPlatform({
+      fileName: 'notes.pdf',
+      mimeType: 'application/pdf',
+      dataUrlOrBase64: 'data:application/pdf;base64,JVBERi0=',
+    });
+    assert.equal(saved, true);
+    assert.deepEqual(savedArgs, ['notes.pdf', 'application/pdf', 'data:application/pdf;base64,JVBERi0=']);
+
+    const voiceStarted = nativeStartVoiceInput((t) => {
+      voiceTranscript = t;
+    });
+    assert.equal(voiceStarted, true);
+    assert.equal(voiceTranscript, 'Explain Newton second law');
   });
 });
