@@ -947,6 +947,7 @@ async function startServer() {
     const candidates = [
       path.resolve(process.cwd(), 'main.apk'),
       path.resolve(process.cwd(), 'apk', 'Epique-Study-Studio.apk'),
+      path.resolve(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
       path.resolve(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
     ];
     for (const candidate of candidates) {

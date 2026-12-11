@@ -39,8 +39,8 @@ android {
         applicationId "com.epiquetechnologies.epiquestudystudio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 2
+        versionName "1.0.1"
         buildConfigField "String", "GEMINI_PRIMARY_KEY", "\"${primaryMobileKey}\""
         buildConfigField "String", "GEMINI_SECONDARY_KEY", "\"${secondaryMobileKey}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -56,6 +56,18 @@ android {
             storePassword 'epique2026'
             keyAlias 'epiquedebug'
             keyPassword 'epique2026'
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+        release {
+            storeFile file('epique-debug.keystore')
+            storePassword 'epique2026'
+            keyAlias 'epiquedebug'
+            keyPassword 'epique2026'
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
     buildTypes {
@@ -63,7 +75,9 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
+            signingConfig signingConfigs.release
             minifyEnabled false
+            shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
