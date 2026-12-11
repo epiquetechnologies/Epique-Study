@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ArrowRight, KeyRound, Lock, LogIn, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { apiUrl } from '../utils/api';
+import { redeemBetaCodeLocally } from '../utils/betaCodes';
 
 interface BetaAccessGateProps {
   mode: 'code_required' | 'trial_expired';
@@ -33,29 +35,56 @@ export const BetaAccessGate: React.FC<BetaAccessGateProps> = ({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const resp = await fetch('/api/beta/redeem', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: cleaned }),
-      });
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        betaToken?: string;
-        trialStartedAt?: number;
-        codeHash?: string;
-        error?: string;
-      };
-      if (!resp.ok || !data.ok || !data.betaToken || !data.codeHash) {
-        setErrorMsg(data.error || 'Could not validate access code.');
+      // 1. Try server redemption with a 3.5s timeout
+      try {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 3500);
+        const resp = await fetch(apiUrl('/api/beta/redeem'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: cleaned }),
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        const raw = await resp.text();
+        const trimmed = raw.trimStart();
+        if (trimmed && !trimmed.startsWith('<')) {
+          const data = JSON.parse(raw) as {
+            ok?: boolean;
+            betaToken?: string;
+            trialStartedAt?: number;
+            codeHash?: string;
+            error?: string;
+          };
+          if (!resp.ok || !data.ok || !data.betaToken || !data.codeHash) {
+            setErrorMsg(data.error || 'Could not validate access code.');
+            return;
+          }
+          onRedeemSuccess({
+            betaToken: data.betaToken,
+            trialStartedAt: data.trialStartedAt || Date.now(),
+            codeHash: data.codeHash,
+          });
+          return;
+        }
+      } catch {
+        // Backend not reachable or running in offline / standalone Capacitor APK
+      }
+
+      // 2. Standalone APK / Offline fallback: Verify locally via WebCrypto SHA-256
+      const localResult = await redeemBetaCodeLocally(cleaned);
+      if (!localResult.ok || !localResult.betaToken || !localResult.codeHash) {
+        setErrorMsg(localResult.error || 'Invalid Beta Access Code.');
         return;
       }
+
       onRedeemSuccess({
-        betaToken: data.betaToken,
-        trialStartedAt: data.trialStartedAt || Date.now(),
-        codeHash: data.codeHash,
+        betaToken: localResult.betaToken,
+        trialStartedAt: localResult.trialStartedAt || Date.now(),
+        codeHash: localResult.codeHash,
       });
     } catch {
-      setErrorMsg('Unable to reach activation server. Check your connection and try again.');
+      setErrorMsg('Could not validate code. Please check your code or contact Epique Technologies.');
     } finally {
       setSubmitting(false);
     }
@@ -151,7 +180,10 @@ export const BetaAccessGate: React.FC<BetaAccessGateProps> = ({
                   id="beta-access-code-input"
                   type="text"
                   value={code}
-                  onChange={(e) => setCode(e.target.value.toUpperCase())}
+                  onChange={(e) => {
+                    setCode(e.target.value.toUpperCase());
+                    setErrorMsg(null);
+                  }}
                   placeholder="EPQ-XXXX-XXXX"
                   autoComplete="off"
                   spellCheck={false}

@@ -88,6 +88,7 @@ import {
   saveMetaOffline,
   saveWhiteboardSnapshotOffline,
 } from './utils/offlineDb';
+import { apiUrl } from './utils/api';
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
 import { BetaAccessGate } from './components/BetaAccessGate';
 import { BrandLogo } from './components/BrandLogo';
@@ -255,13 +256,55 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => {
+    const isDark = settings.theme === 'dark';
     const root = document.documentElement;
-    if (settings.theme === 'dark') {
+    if (isDark) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', isDark ? '#0B0B0D' : '#F4F4F6');
+    }
+    if (typeof window !== 'undefined' && window.EpiqueAndroid?.setSystemTheme) {
+      try {
+        window.EpiqueAndroid.setSystemTheme(isDark);
+      } catch {
+        // ignore
+      }
+    }
   }, [settings.theme]);
+
+  // Android Native Hardware Back Button Handler
+  useEffect(() => {
+    window.__epiqueHandleAndroidBack = () => {
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
+      }
+      if (profileEditOpen) {
+        setProfileEditOpen(false);
+        return true;
+      }
+      if (shareModalResource) {
+        setShareModalResource(null);
+        return true;
+      }
+      if (mobileChatOpen) {
+        setMobileChatOpen(false);
+        return true;
+      }
+      if (section !== 'home') {
+        setSection('home');
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      window.__epiqueHandleAndroidBack = null;
+    };
+  }, [settingsOpen, profileEditOpen, shareModalResource, mobileChatOpen, section]);
 
   // Hydrate offline IndexedDB & settings silently on startup
   useEffect(() => {
@@ -341,7 +384,11 @@ export default function App() {
   // Reconcile stored Beta token against server on mount (preserves offline usability)
   useEffect(() => {
     if (!betaToken) return;
-    fetch('/api/beta/status', {
+    if (betaToken.startsWith('native_beta:')) {
+      // Offline / standalone APK token - keep valid
+      return;
+    }
+    fetch(apiUrl('/api/beta/status'), {
       headers: {
         'x-beta-token': betaToken,
         ...(!profile.isGuest ? { 'x-user-uid': profile.uid } : {}),
@@ -395,7 +442,7 @@ export default function App() {
       prompt: string,
       context?: { subject?: string; syllabus?: SyllabusBoard },
     ): Promise<{ text: string }> => {
-      const resp = await fetch('/api/ai/tutor', {
+      const resp = await fetch(apiUrl('/api/ai/tutor'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -980,7 +1027,7 @@ export default function App() {
         widgets?: StudyWidget[];
       };
 
-      const resp = await fetch('/api/ai/tutor', {
+      const resp = await fetch(apiUrl('/api/ai/tutor'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

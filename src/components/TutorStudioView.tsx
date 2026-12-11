@@ -41,6 +41,7 @@ import type {
 } from '../types/study';
 import { cleanTextForSpeech } from '../utils/analytics';
 import { exportStudyToPdf, shareStudySession } from '../utils/pdfExport';
+import { apiUrl } from '../utils/api';
 import {
   InteractiveStudyWidgets,
   type DynamicUiCallbackPayload,
@@ -347,7 +348,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setResourceLoading(true);
     setResourceError(null);
     try {
-      const resp = await fetch(`/api/resources/search?q=${encodeURIComponent(clean)}`);
+      const resp = await fetch(apiUrl(`/api/resources/search?q=${encodeURIComponent(clean)}`));
       const raw = await resp.text();
       if (!resp.ok || raw.trimStart().startsWith('<')) {
         throw new Error('Could not reach educational resources right now.');
@@ -433,7 +434,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     const spokenText = cleanTextForSpeech(rawMarkdown);
     if (settings.ttsProvider !== 'browser') {
       try {
-        const resp = await fetch('/api/ai/tts', {
+        const resp = await fetch(apiUrl('/api/ai/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

@@ -78,22 +78,22 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "pwa-maskable-512x512.png",
-    "revision": "c1819427b263416b70dc751594cb4f7d"
+    "revision": "84c6f3f5d025a7aee4193c0676845aac"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "84099081895af0d279abb9917ec0063c"
+    "revision": "85c1147b833b2ccb1a22ab8870a5966e"
   }, {
     "url": "pwa-192x192.png",
-    "revision": "9fb3abea9ad591c7a10d4bc1325572be"
+    "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
   }, {
     "url": "index.html",
-    "revision": "4df79f2f1a9f053b8a0307a449887995"
+    "revision": "24cf49c99cc364897732aeb9f8429432"
   }, {
     "url": "icon.svg",
     "revision": "138130c2cced4b00a57d6edba0fef8fc"
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "e651445c69cde1ebdb2078e0973eb188"
+    "revision": "0556cee537592ca4865b444d818e66df"
   }, {
     "url": "src/assets/images/subject_physics_art_1796735882710.jpg",
     "revision": "a6a966cb597044fe2a107c5861635b46"
@@ -143,16 +143,16 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-B_dfWLHp.js",
     "revision": null
   }, {
-    "url": "assets/index.es-BB5Qlk8H.js",
-    "revision": null
-  }, {
-    "url": "assets/index-nwquCs8t.js",
+    "url": "assets/index.es-Bg73bqOy.js",
     "revision": null
   }, {
     "url": "assets/index-hYQgZOIy.css",
     "revision": null
   }, {
-    "url": "assets/html2canvas-CvcdixXg.js",
+    "url": "assets/index-aHK5VKf6.js",
+    "revision": null
+  }, {
+    "url": "assets/html2canvas-DLnY2Jte.js",
     "revision": null
   }, {
     "url": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
@@ -387,19 +387,19 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "e651445c69cde1ebdb2078e0973eb188"
+    "revision": "0556cee537592ca4865b444d818e66df"
   }, {
     "url": "icon.svg",
     "revision": "138130c2cced4b00a57d6edba0fef8fc"
   }, {
     "url": "pwa-192x192.png",
-    "revision": "9fb3abea9ad591c7a10d4bc1325572be"
+    "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "84099081895af0d279abb9917ec0063c"
+    "revision": "85c1147b833b2ccb1a22ab8870a5966e"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "c1819427b263416b70dc751594cb4f7d"
+    "revision": "84c6f3f5d025a7aee4193c0676845aac"
   }, {
     "url": "fonts/Lora-Bold.ttf",
     "revision": "04b2528f94a051543a1186426dcf9afb"

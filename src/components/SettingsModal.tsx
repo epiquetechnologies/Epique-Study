@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, Download, KeyRound, Mail, MessageCircle, Moon, ShieldCheck, Smartphone, Sun, Volume2, X } from 'lucide-react';
 import type { AiReliabilityMode, AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
+import { apiUrl } from '../utils/api';
 
 interface SettingsModalProps {
   open: boolean;
@@ -88,7 +89,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNotifPermission(Notification.permission);
     }
 
-    fetch('/api/ai/tts/capabilities')
+    fetch(apiUrl('/api/ai/tts/capabilities'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data && typeof data.elevenlabs === 'boolean') {
@@ -97,14 +98,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       .catch(() => {});
 
-    fetch('/api/ai/status')
+    fetch(apiUrl('/api/ai/status'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data: AiStatusData | null) => {
         if (data) setAiStatus(data);
       })
       .catch(() => {});
 
-    fetch('/api/download/apk/status')
+    fetch(apiUrl('/api/download/apk/status'))
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { available?: boolean; sizeBytes?: number } | null) => {
         if (data && typeof data.available === 'boolean') {
@@ -181,7 +182,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const sample = 'Welcome to Epique Study. Let us explore this concept clearly step by step.';
     try {
       if (settings.ttsProvider !== 'browser') {
-        const resp = await fetch('/api/ai/tts', {
+        const resp = await fetch(apiUrl('/api/ai/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

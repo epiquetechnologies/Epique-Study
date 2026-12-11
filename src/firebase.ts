@@ -2,10 +2,23 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
 } from 'firebase/auth';
+
+declare global {
+  interface Window {
+    EpiqueAndroid?: {
+      setSystemTheme?: (isDark: boolean) => void;
+      signInWithGoogle?: (webClientId: string) => void;
+      isNativeAndroid?: () => boolean;
+    };
+    __epiqueNativeGoogleCallback?: ((idToken: string | null, error: string | null) => void) | null;
+    __epiqueHandleAndroidBack?: (() => boolean) | null;
+  }
+}
 import {
   collection,
   deleteDoc,
@@ -125,6 +138,47 @@ export async function testFirestoreConnection(): Promise<boolean> {
 }
 
 export async function signInWithGoogle(): Promise<User> {
+  const androidBridge = typeof window !== 'undefined' ? window.EpiqueAndroid : undefined;
+  const nativeSignIn = androidBridge?.signInWithGoogle;
+  if (androidBridge && typeof nativeSignIn === 'function') {
+    const webClientId = firebaseConfig.oAuthClientId;
+    return new Promise<User>((resolve, reject) => {
+      let timeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+        if (window.__epiqueNativeGoogleCallback) {
+          window.__epiqueNativeGoogleCallback = null;
+          reject(new Error('Google sign-in timed out. Please try again.'));
+        }
+      }, 45000);
+
+      window.__epiqueNativeGoogleCallback = async (idToken: string | null, errorMsg: string | null) => {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        window.__epiqueNativeGoogleCallback = null;
+        if (errorMsg || !idToken) {
+          reject(new Error(errorMsg || 'Google sign-in was cancelled.'));
+          return;
+        }
+        try {
+          const credential = GoogleAuthProvider.credential(idToken);
+          const credResult = await signInWithCredential(auth, credential);
+          resolve(credResult.user);
+        } catch (credErr) {
+          reject(credErr instanceof Error ? credErr : new Error('Firebase sign-in failed.'));
+        }
+      };
+
+      try {
+        nativeSignIn(webClientId);
+      } catch (err) {
+        if (timeoutId) clearTimeout(timeoutId);
+        window.__epiqueNativeGoogleCallback = null;
+        reject(err instanceof Error ? err : new Error('Native Google Sign-In could not be started.'));
+      }
+    });
+  }
+
   try {
     const result = await signInWithPopup(auth, googleProvider);
     return result.user;
