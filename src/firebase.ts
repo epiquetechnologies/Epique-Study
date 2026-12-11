@@ -14,9 +14,16 @@ declare global {
       setSystemTheme?: (isDark: boolean) => void;
       signInWithGoogle?: (webClientId: string) => void;
       isNativeAndroid?: () => boolean;
+      getNativeCapabilitiesJson?: () => string;
+      callGemini?: (reqId: string, model: string, bodyJson: string) => void;
+      fetchExternalJson?: (reqId: string, url: string) => void;
+      speakNativeText?: (text: string, rate: number) => boolean;
+      stopNativeSpeech?: () => void;
     };
     __epiqueNativeGoogleCallback?: ((idToken: string | null, error: string | null) => void) | null;
     __epiqueHandleAndroidBack?: (() => boolean) | null;
+    __epiqueNativeResolve?: ((reqId: string, payload: string) => void) | null;
+    __epiqueNativeReject?: ((reqId: string, errorMsg: string) => void) | null;
   }
 }
 import {
@@ -138,9 +145,11 @@ export async function testFirestoreConnection(): Promise<boolean> {
 }
 
 export async function signInWithGoogle(): Promise<User> {
-  const androidBridge = typeof window !== 'undefined' ? window.EpiqueAndroid : undefined;
-  const nativeSignIn = androidBridge?.signInWithGoogle;
-  if (androidBridge && typeof nativeSignIn === 'function') {
+  const hasNativeBridge =
+    typeof window !== 'undefined' &&
+    Boolean(window.EpiqueAndroid) &&
+    typeof window.EpiqueAndroid?.signInWithGoogle === 'function';
+  if (hasNativeBridge) {
     const webClientId = firebaseConfig.oAuthClientId;
     return new Promise<User>((resolve, reject) => {
       let timeoutId: ReturnType<typeof setTimeout> | null = setTimeout(() => {
@@ -170,7 +179,8 @@ export async function signInWithGoogle(): Promise<User> {
       };
 
       try {
-        nativeSignIn(webClientId);
+        // Must be called directly on window.EpiqueAndroid (GinJavaBridge requires host receiver)
+        window.EpiqueAndroid!.signInWithGoogle!(webClientId);
       } catch (err) {
         if (timeoutId) clearTimeout(timeoutId);
         window.__epiqueNativeGoogleCallback = null;

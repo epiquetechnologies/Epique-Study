@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, KeyRound, Lock, LogIn, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { apiUrl } from '../utils/api';
+import { apiUrl, isNativeAndroid } from '../utils/api';
 import { redeemBetaCodeLocally } from '../utils/betaCodes';
 
 interface BetaAccessGateProps {
@@ -35,40 +35,42 @@ export const BetaAccessGate: React.FC<BetaAccessGateProps> = ({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      // 1. Try server redemption with a 3.5s timeout
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 3500);
-        const resp = await fetch(apiUrl('/api/beta/redeem'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: cleaned }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-        const raw = await resp.text();
-        const trimmed = raw.trimStart();
-        if (trimmed && !trimmed.startsWith('<')) {
-          const data = JSON.parse(raw) as {
-            ok?: boolean;
-            betaToken?: string;
-            trialStartedAt?: number;
-            codeHash?: string;
-            error?: string;
-          };
-          if (!resp.ok || !data.ok || !data.betaToken || !data.codeHash) {
-            setErrorMsg(data.error || 'Could not validate access code.');
+      // 1. Try server redemption on Web with a 3.5s timeout (skip directly to local crypto in standalone APK)
+      if (!isNativeAndroid()) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 3500);
+          const resp = await fetch(apiUrl('/api/beta/redeem'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: cleaned }),
+            signal: controller.signal,
+          });
+          clearTimeout(timeoutId);
+          const raw = await resp.text();
+          const trimmed = raw.trimStart();
+          if (trimmed && !trimmed.startsWith('<')) {
+            const data = JSON.parse(raw) as {
+              ok?: boolean;
+              betaToken?: string;
+              trialStartedAt?: number;
+              codeHash?: string;
+              error?: string;
+            };
+            if (!resp.ok || !data.ok || !data.betaToken || !data.codeHash) {
+              setErrorMsg(data.error || 'Could not validate access code.');
+              return;
+            }
+            onRedeemSuccess({
+              betaToken: data.betaToken,
+              trialStartedAt: data.trialStartedAt || Date.now(),
+              codeHash: data.codeHash,
+            });
             return;
           }
-          onRedeemSuccess({
-            betaToken: data.betaToken,
-            trialStartedAt: data.trialStartedAt || Date.now(),
-            codeHash: data.codeHash,
-          });
-          return;
+        } catch {
+          // Backend not reachable
         }
-      } catch {
-        // Backend not reachable or running in offline / standalone Capacitor APK
       }
 
       // 2. Standalone APK / Offline fallback: Verify locally via WebCrypto SHA-256
@@ -109,7 +111,7 @@ export const BetaAccessGate: React.FC<BetaAccessGateProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={isExpired ? 'Guest Preview Complete' : 'Epique Study Studio Beta Access'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#F4F4F6]/92 dark:bg-[#0B0B0D]/92 backdrop-blur-xl p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#F4F4F6]/[0.97] dark:bg-[#0B0B0D]/[0.97] md:bg-[#F4F4F6]/92 md:dark:bg-[#0B0B0D]/92 md:backdrop-blur-xl p-4"
     >
       <div className="w-full max-w-md rounded-[28px] bg-white dark:bg-[#16161A] p-6 sm:p-7 shadow-[0_24px_64px_rgba(0,0,0,0.14)] space-y-5">
         <div className="flex items-center justify-between gap-3">

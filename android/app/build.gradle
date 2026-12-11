@@ -1,14 +1,48 @@
 apply plugin: 'com.android.application'
 
+def loadEnvMap() {
+    def map = [:]
+    def envFile = rootProject.file('../.env')
+    if (envFile.exists()) {
+        envFile.eachLine('UTF-8') { rawLine ->
+            def line = rawLine.trim()
+            if (!line || line.startsWith('#')) return
+            def eqIdx = line.indexOf('=')
+            if (eqIdx <= 0) return
+            def k = line.substring(0, eqIdx).trim()
+            def v = line.substring(eqIdx + 1).trim()
+            if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+                v = v.substring(1, v.length() - 1)
+            }
+            map[k] = v
+        }
+    }
+    return map
+}
+
+def dotEnv = loadEnvMap()
+def resolveKey = { String name ->
+    def raw = System.getenv(name) ?: dotEnv[name] ?: ""
+    if (raw == "MY_GEMINI_API_KEY" || raw == "YOUR_GEMINI_API_KEY") return ""
+    return raw.replace('\\', '\\\\').replace('"', '\\"')
+}
+def primaryMobileKey = resolveKey("GEMINI_FALLBACK_API_KEY") ?: resolveKey("GEMINI_API_KEY")
+def secondaryMobileKey = resolveKey("GEMINI_API_KEY")
+
 android {
     namespace = "com.epiquetechnologies.epiquestudystudio"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId "com.epiquetechnologies.epiquestudystudio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        buildConfigField "String", "GEMINI_PRIMARY_KEY", "\"${primaryMobileKey}\""
+        buildConfigField "String", "GEMINI_SECONDARY_KEY", "\"${secondaryMobileKey}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

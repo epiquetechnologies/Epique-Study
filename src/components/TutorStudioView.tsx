@@ -41,7 +41,13 @@ import type {
 } from '../types/study';
 import { cleanTextForSpeech } from '../utils/analytics';
 import { exportStudyToPdf, shareStudySession } from '../utils/pdfExport';
-import { apiUrl } from '../utils/api';
+import { apiUrl, isNativeAndroid } from '../utils/api';
+import {
+  nativeSearchResources,
+  nativeSpeakWithAndroidTts,
+  nativeStopAndroidTts,
+  nativeTtsRequest,
+} from '../utils/mobileServices';
 import {
   InteractiveStudyWidgets,
   type DynamicUiCallbackPayload,
@@ -348,6 +354,13 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setResourceLoading(true);
     setResourceError(null);
     try {
+      if (isNativeAndroid()) {
+        const nativeRes = await nativeSearchResources(clean);
+        setResourceImages(nativeRes.images as unknown as ReferenceImage[]);
+        setResourceList(nativeRes.resources as unknown as EducationalResource[]);
+        return;
+      }
+
       const resp = await fetch(apiUrl(`/api/resources/search?q=${encodeURIComponent(clean)}`));
       const raw = await resp.text();
       if (!resp.ok || raw.trimStart().startsWith('<')) {
@@ -419,6 +432,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
       audioRef.current.pause();
       audioRef.current = null;
     }
+    nativeStopAndroidTts();
     window.speechSynthesis?.cancel();
     setSpeakingMessageId(null);
   };
@@ -432,7 +446,31 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setSpeakingMessageId(msgId);
 
     const spokenText = cleanTextForSpeech(rawMarkdown);
-    if (settings.ttsProvider !== 'browser') {
+    if (isNativeAndroid()) {
+      try {
+        if (settings.ttsProvider !== 'browser') {
+          const nativeAudio = await nativeTtsRequest(spokenText, settings.ttsVoice);
+          if (nativeAudio?.base64Audio && nativeAudio?.mimeType) {
+            const audio = new Audio(`data:${nativeAudio.mimeType};base64,${nativeAudio.base64Audio}`);
+            audio.playbackRate = settings.voiceRate;
+            audioRef.current = audio;
+            audio.onended = () => setSpeakingMessageId(null);
+            audio.onerror = () => setSpeakingMessageId(null);
+            await audio.play();
+            return;
+          }
+        }
+      } catch {
+        // Fall through to Android native TTS
+      }
+      if (nativeSpeakWithAndroidTts(spokenText, settings.voiceRate)) {
+        const estMs = Math.max(2500, Math.min(25000, Math.round((spokenText.length / 13) * 1000 / Math.max(0.7, settings.voiceRate))));
+        window.setTimeout(() => {
+          setSpeakingMessageId((cur) => (cur === msgId ? null : cur));
+        }, estMs);
+        return;
+      }
+    } else if (settings.ttsProvider !== 'browser') {
       try {
         const resp = await fetch(apiUrl('/api/ai/tts'), {
           method: 'POST',
@@ -749,13 +787,13 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
 
   return (
     <div
-      className={`flex flex-col h-[100dvh] w-full ${
+      className={`flex-1 min-h-0 h-full flex flex-col w-full ${
         boardOpen ? 'max-w-7xl' : 'max-w-4xl'
-      } mx-auto px-2.5 sm:px-6 pt-2 sm:pt-3.5 pb-2 sm:pb-4 gap-2 overflow-hidden transition-[max-width] duration-200`}
+      } mx-auto px-2.5 sm:px-6 pt-2 sm:pt-3.5 pb-2 sm:pb-4 gap-2 overflow-hidden`}
     >
       {/* Ultra-Compact Single-Row Mobile & Desktop Chat Header */}
-      <div className="flex items-center justify-between gap-1.5 relative z-20 shrink-0 h-10 sm:h-11">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-between gap-2 relative z-20 shrink-0 h-10 sm:h-11">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBackHome}
@@ -765,18 +803,18 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             <ChevronLeft className="w-4 h-4" />
           </button>
 
-          <div className="min-w-0 leading-tight">
+          <div className="min-w-0 flex-1 leading-tight">
             {isFreshDraft ? (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <h1 className="text-[13px] sm:text-base font-bold text-neutral-950 dark:text-white truncate">
                   New Session
                 </h1>
-                <span className="text-neutral-300 dark:text-neutral-700">·</span>
+                <span className="text-neutral-300 dark:text-neutral-700 shrink-0">·</span>
                 <select
                   value={course.subject}
                   onChange={(e) => onChangeDraftSubject(e.target.value)}
                   aria-label="Choose subject for new chat"
-                  className="bg-transparent text-[11px] sm:text-xs font-semibold text-neutral-600 dark:text-neutral-300 focus:outline-none cursor-pointer"
+                  className="bg-transparent text-[11px] sm:text-xs font-semibold text-neutral-600 dark:text-neutral-300 focus:outline-none cursor-pointer truncate max-w-[115px] sm:max-w-none"
                 >
                   {STUDIO_SUBJECTS.map((s) => (
                     <option key={s} value={s} className="bg-white dark:bg-[#16161A]">
@@ -793,7 +831,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                   setRenameSubject(course.subject);
                   setRenameOpen(true);
                 }}
-                className="text-left min-w-0 max-w-[155px] sm:max-w-[320px] group"
+                className="text-left min-w-0 w-full block group"
                 title="Tap to rename session"
               >
                 <h1 className="text-[13px] sm:text-base font-bold text-neutral-950 dark:text-white truncate group-hover:underline">
@@ -1201,11 +1239,8 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
               messages.map((msg) => {
                 const isUser = msg.role === 'user';
                 return (
-                  <motion.div
+                  <div
                     key={msg.id}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.2 }}
                     className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                   >
                     <div
@@ -1350,7 +1385,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                         </>
                       )}
                     </div>
-                  </motion.div>
+                  </div>
                 );
               })
             )}
@@ -1459,13 +1494,13 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
 
           {/* Contextual Suggestions */}
           {messages.length > 0 && (
-            <div className="px-3.5 py-1.5 flex flex-wrap items-center gap-1.5">
+            <div className="shrink-0 px-3 sm:px-3.5 py-1.5 flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar">
               {contextualSuggestions.slice(0, 2).map((chip) => (
                 <button
                   key={chip}
                   type="button"
                   onClick={() => sendPrompt(chip)}
-                  className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-300 hover:opacity-80 transition-opacity truncate max-w-full"
+                  className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-300 hover:opacity-80 transition-opacity whitespace-nowrap shrink-0 sm:max-w-full sm:truncate"
                 >
                   {chip}
                 </button>
@@ -1500,10 +1535,10 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
             </div>
           )}
 
-          {/* Compact Composer with Attachment & Voice */}
+          {/* Compact Composer with Attachment & Voice — Strictly pinned at bottom */}
           <form
             onSubmit={handleSubmit}
-            className="p-2 sm:p-2.5 bg-[#F8F8FA] dark:bg-[#1C1C22] flex items-center gap-1.5 sm:gap-2"
+            className="shrink-0 p-2 sm:p-2.5 bg-[#F8F8FA] dark:bg-[#1C1C22] border-t border-black/[0.045] dark:border-white/[0.05] flex items-center gap-1.5 sm:gap-2"
           >
             <input
               ref={fileInputRef}

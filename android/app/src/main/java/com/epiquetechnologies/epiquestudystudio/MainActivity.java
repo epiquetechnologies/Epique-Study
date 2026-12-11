@@ -5,10 +5,12 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.ContextCompat;
@@ -30,6 +32,19 @@ import com.getcapacitor.BridgeActivity;
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -37,8 +52,31 @@ public class MainActivity extends BridgeActivity {
     private static final String PREFS_NAME = "epique_native_prefs";
     private static final String KEY_DARK_THEME = "is_dark_theme";
 
+    private static final Set<String> ALLOWED_GEMINI_MODELS = new HashSet<>(
+        Arrays.asList(
+            "gemini-3.5-flash-lite",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash-lite-tts",
+            "gemini-3.5-transcribe"
+        )
+    );
+
+    private static final Set<String> ALLOWED_EXTERNAL_HOSTS = new HashSet<>(
+        Arrays.asList(
+            "en.wikipedia.org",
+            "commons.wikimedia.org",
+            "openlibrary.org",
+            "api.openalex.org",
+            "pubchem.ncbi.nlm.nih.gov"
+        )
+    );
+
     private CredentialManager credentialManager;
+    private ExecutorService networkExecutor;
+    private TextToSpeech nativeTts;
+    private volatile boolean nativeTtsReady = false;
     private boolean currentDarkTheme = false;
+    private int lastBottomInset = -1;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,6 +89,14 @@ public class MainActivity extends BridgeActivity {
         currentDarkTheme = prefs.contains(KEY_DARK_THEME) ? prefs.getBoolean(KEY_DARK_THEME, osNight) : osNight;
 
         credentialManager = CredentialManager.create(this);
+        networkExecutor = Executors.newCachedThreadPool();
+
+        nativeTts = new TextToSpeech(this, status -> {
+            if (status == TextToSpeech.SUCCESS) {
+                int langRes = nativeTts.setLanguage(Locale.US);
+                nativeTtsReady = (langRes != TextToSpeech.LANG_MISSING_DATA && langRes != TextToSpeech.LANG_NOT_SUPPORTED);
+            }
+        });
 
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
@@ -64,6 +110,17 @@ public class MainActivity extends BridgeActivity {
                 Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
                 int bottomPad = Math.max(sysBars.bottom, ime.bottom);
                 v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad);
+                if (bottomPad != lastBottomInset) {
+                    lastBottomInset = bottomPad;
+                    v.post(() -> {
+                        if (getBridge() != null && getBridge().getWebView() != null) {
+                            getBridge().getWebView().evaluateJavascript(
+                                "window.dispatchEvent(new Event('resize'));",
+                                null
+                            );
+                        }
+                    });
+                }
                 return WindowInsetsCompat.CONSUMED;
             });
             ViewCompat.requestApplyInsets(contentRoot);
@@ -72,6 +129,16 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();
             webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            webView.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+            WebSettings ws = webView.getSettings();
+            if (ws != null) {
+                ws.setDomStorageEnabled(true);
+                ws.setDatabaseEnabled(true);
+                ws.setMediaPlaybackRequiresUserGesture(false);
+                ws.setSupportZoom(false);
+                ws.setBuiltInZoomControls(false);
+                ws.setDisplayZoomControls(false);
+            }
             webView.addJavascriptInterface(new EpiqueAndroidBridge(), "EpiqueAndroid");
         }
 
@@ -100,6 +167,20 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         applySystemBarTheme(currentDarkTheme);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (nativeTts != null) {
+            nativeTts.stop();
+            nativeTts.shutdown();
+            nativeTts = null;
+        }
+        if (networkExecutor != null) {
+            networkExecutor.shutdownNow();
+            networkExecutor = null;
+        }
+        super.onDestroy();
     }
 
     @SuppressWarnings("deprecation")
@@ -148,6 +229,77 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    private void resolveNativeRequest(String reqId, String payload) {
+        runOnUiThread(() -> {
+            if (getBridge() == null || getBridge().getWebView() == null) return;
+            String script =
+                "window.__epiqueNativeResolve && window.__epiqueNativeResolve(" +
+                JSONObject.quote(reqId) +
+                "," +
+                JSONObject.quote(payload) +
+                ");";
+            getBridge().getWebView().evaluateJavascript(script, null);
+        });
+    }
+
+    private void rejectNativeRequest(String reqId, String errorMsg) {
+        runOnUiThread(() -> {
+            if (getBridge() == null || getBridge().getWebView() == null) return;
+            String script =
+                "window.__epiqueNativeReject && window.__epiqueNativeReject(" +
+                JSONObject.quote(reqId) +
+                "," +
+                JSONObject.quote(errorMsg != null ? errorMsg : "Native request failed") +
+                ");";
+            getBridge().getWebView().evaluateJavascript(script, null);
+        });
+    }
+
+    private String readStreamFully(InputStream stream) throws Exception {
+        if (stream == null) return "";
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            char[] buf = new char[4096];
+            int len;
+            while ((len = reader.read(buf)) != -1) {
+                sb.append(buf, 0, len);
+            }
+        }
+        return sb.toString();
+    }
+
+    private HttpResult executeGeminiPost(String model, String apiKey, String bodyJson) throws Exception {
+        String endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+        HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(20000);
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        conn.setRequestProperty("x-goog-api-key", apiKey);
+
+        byte[] payloadBytes = bodyJson.getBytes(StandardCharsets.UTF_8);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(payloadBytes);
+            os.flush();
+        }
+
+        int code = conn.getResponseCode();
+        String respBody = readStreamFully(code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream());
+        conn.disconnect();
+        return new HttpResult(code, respBody);
+    }
+
+    private static class HttpResult {
+        final int code;
+        final String body;
+
+        HttpResult(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
     private void launchSignInWithGoogleSheet(String webClientId) {
         try {
             GetSignInWithGoogleOption signInOption = new GetSignInWithGoogleOption.Builder(webClientId).build();
@@ -172,20 +324,16 @@ public class MainActivity extends BridgeActivity {
                             emitGoogleSignInResult(null, "Google sign-in was cancelled.");
                             return;
                         }
-                        if (e instanceof NoCredentialException) {
-                            launchGoogleIdFallback(webClientId);
-                            return;
-                        }
-                        emitGoogleSignInResult(null, formatCredentialError(e));
+                        launchGoogleIdFallback(webClientId, e);
                     }
                 }
             );
         } catch (Exception ex) {
-            emitGoogleSignInResult(null, formatCredentialError(ex));
+            launchGoogleIdFallback(webClientId, ex);
         }
     }
 
-    private void launchGoogleIdFallback(String webClientId) {
+    private void launchGoogleIdFallback(String webClientId, Throwable priorError) {
         try {
             GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
@@ -213,7 +361,7 @@ public class MainActivity extends BridgeActivity {
                         if (e instanceof GetCredentialCancellationException) {
                             emitGoogleSignInResult(null, "Google sign-in was cancelled.");
                         } else {
-                            emitGoogleSignInResult(null, formatCredentialError(e));
+                            emitGoogleSignInResult(null, formatCredentialError(e != null ? e : priorError));
                         }
                     }
                 }
@@ -251,7 +399,7 @@ public class MainActivity extends BridgeActivity {
             return "Android Google Sign-In requires adding package com.epiquetechnologies.epiquestudystudio and SHA-1 10:8F:45:4F:A4:B0:3C:77:C2:54:61:18:7B:3B:4E:47:C9:3B:12:41 in Firebase Console.";
         }
         if (e instanceof NoCredentialException) {
-            return "No Google account found on this device or Android SHA-1 is not yet registered in Firebase Console (10:8F:45:4F:A4:B0:3C:77:C2:54:61:18:7B:3B:4E:47:C9:3B:12:41).";
+            return "No Google account available or Android SHA-1 10:8F:45:4F:A4:B0:3C:77:C2:54:61:18:7B:3B:4E:47:C9:3B:12:41 is not yet added in Firebase Console.";
         }
         return raw;
     }
@@ -278,6 +426,126 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isNativeAndroid() {
             return true;
+        }
+
+        @JavascriptInterface
+        public String getNativeCapabilitiesJson() {
+            try {
+                boolean hasPrimary = BuildConfig.GEMINI_PRIMARY_KEY != null && !BuildConfig.GEMINI_PRIMARY_KEY.isEmpty();
+                boolean hasSecondary =
+                    BuildConfig.GEMINI_SECONDARY_KEY != null &&
+                    !BuildConfig.GEMINI_SECONDARY_KEY.isEmpty() &&
+                    !BuildConfig.GEMINI_SECONDARY_KEY.equals(BuildConfig.GEMINI_PRIMARY_KEY);
+                JSONObject obj = new JSONObject();
+                obj.put("isNative", true);
+                obj.put("hasGemini", hasPrimary || hasSecondary);
+                obj.put("hasSecondaryGemini", hasSecondary);
+                obj.put("hasAndroidTts", nativeTtsReady);
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"isNative\":true,\"hasGemini\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void callGemini(String reqId, String model, String bodyJson) {
+            if (reqId == null || model == null || bodyJson == null) return;
+            String safeModel = model.trim();
+            if (!ALLOWED_GEMINI_MODELS.contains(safeModel)) {
+                rejectNativeRequest(reqId, "Unsupported Gemini model requested: " + safeModel);
+                return;
+            }
+            String key1 = BuildConfig.GEMINI_PRIMARY_KEY != null ? BuildConfig.GEMINI_PRIMARY_KEY.trim() : "";
+            String key2 = BuildConfig.GEMINI_SECONDARY_KEY != null ? BuildConfig.GEMINI_SECONDARY_KEY.trim() : "";
+            if (key1.isEmpty() && key2.isEmpty()) {
+                rejectNativeRequest(reqId, "No native Gemini API key configured in APK build.");
+                return;
+            }
+            if (networkExecutor == null) {
+                rejectNativeRequest(reqId, "Network service unavailable.");
+                return;
+            }
+            networkExecutor.submit(() -> {
+                try {
+                    String activeKey = !key1.isEmpty() ? key1 : key2;
+                    HttpResult res = executeGeminiPost(safeModel, activeKey, bodyJson);
+                    if ((res.code == 403 || res.code == 429 || res.code >= 500) && !key2.isEmpty() && !key2.equals(activeKey)) {
+                        HttpResult fallbackRes = executeGeminiPost(safeModel, key2, bodyJson);
+                        if (fallbackRes.code >= 200 && fallbackRes.code < 300) {
+                            res = fallbackRes;
+                        }
+                    }
+                    if (res.code >= 200 && res.code < 300) {
+                        resolveNativeRequest(reqId, res.body);
+                    } else {
+                        rejectNativeRequest(reqId, "HTTP " + res.code + ": " + res.body);
+                    }
+                } catch (Exception ex) {
+                    rejectNativeRequest(reqId, ex.getMessage() != null ? ex.getMessage() : "Gemini request failed.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void fetchExternalJson(String reqId, String urlStr) {
+            if (reqId == null || urlStr == null) return;
+            if (networkExecutor == null) {
+                rejectNativeRequest(reqId, "Network service unavailable.");
+                return;
+            }
+            networkExecutor.submit(() -> {
+                try {
+                    URL url = new URL(urlStr);
+                    if (!"https".equalsIgnoreCase(url.getProtocol()) || !ALLOWED_EXTERNAL_HOSTS.contains(url.getHost())) {
+                        rejectNativeRequest(reqId, "Disallowed host: " + url.getHost());
+                        return;
+                    }
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    conn.setRequestProperty("User-Agent", "EpiqueStudy/1.0 (Educational Study App)");
+                    conn.setRequestProperty("Accept", "application/json");
+                    int code = conn.getResponseCode();
+                    String body = readStreamFully(code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream());
+                    conn.disconnect();
+                    if (code >= 200 && code < 300) {
+                        resolveNativeRequest(reqId, body);
+                    } else {
+                        rejectNativeRequest(reqId, "HTTP " + code);
+                    }
+                } catch (Exception ex) {
+                    rejectNativeRequest(reqId, ex.getMessage() != null ? ex.getMessage() : "External lookup failed.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public boolean speakNativeText(String text, float rate) {
+            if (text == null || text.trim().isEmpty() || nativeTts == null || !nativeTtsReady) {
+                return false;
+            }
+            runOnUiThread(() -> {
+                try {
+                    float safeRate = Math.max(0.75f, Math.min(1.6f, rate));
+                    nativeTts.setSpeechRate(safeRate);
+                    nativeTts.speak(text.trim(), TextToSpeech.QUEUE_FLUSH, null, "epique_tts_" + System.currentTimeMillis());
+                } catch (Exception ignored) {
+                }
+            });
+            return true;
+        }
+
+        @JavascriptInterface
+        public void stopNativeSpeech() {
+            runOnUiThread(() -> {
+                try {
+                    if (nativeTts != null) {
+                        nativeTts.stop();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
         }
     }
 }

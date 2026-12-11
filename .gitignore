@@ -7,3 +7,23 @@ coverage/
 .env*
 !.env.example
 .data/
+
+# Android build outputs & binary artifacts
+*.apk
+*.aar
+*.aab
+apk/
+.gradle/
+android/.gradle/
+android/**/build/
+android/app/build/
+android/build/
+android/capacitor-cordova-android-plugins/build/
+local.properties
+
+# Test and development artifacts
+.playwright-cli/
+dev-dist/
+.aistudio/
+
+

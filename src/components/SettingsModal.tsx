@@ -2,7 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Bell, Download, KeyRound, Mail, MessageCircle, Moon, ShieldCheck, Smartphone, Sun, Volume2, X } from 'lucide-react';
 import type { AiReliabilityMode, AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
-import { apiUrl } from '../utils/api';
+import { apiUrl, isNativeAndroid } from '../utils/api';
+import {
+  getNativeAiStatusPayload,
+  nativeSpeakWithAndroidTts,
+  nativeStopAndroidTts,
+  nativeTtsRequest,
+} from '../utils/mobileServices';
 
 interface SettingsModalProps {
   open: boolean;
@@ -89,30 +95,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNotifPermission(Notification.permission);
     }
 
-    fetch(apiUrl('/api/ai/tts/capabilities'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data && typeof data.elevenlabs === 'boolean') {
-          setHasElevenLabs(data.elevenlabs);
-        }
-      })
-      .catch(() => {});
+    if (isNativeAndroid()) {
+      setHasElevenLabs(false);
+      setAiStatus(getNativeAiStatusPayload());
+      setApkInfo(null);
+    } else {
+      fetch(apiUrl('/api/ai/tts/capabilities'))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && typeof data.elevenlabs === 'boolean') {
+            setHasElevenLabs(data.elevenlabs);
+          }
+        })
+        .catch(() => {});
 
-    fetch(apiUrl('/api/ai/status'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: AiStatusData | null) => {
-        if (data) setAiStatus(data);
-      })
-      .catch(() => {});
+      fetch(apiUrl('/api/ai/status'))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: AiStatusData | null) => {
+          if (data) setAiStatus(data);
+        })
+        .catch(() => {});
 
-    fetch(apiUrl('/api/download/apk/status'))
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data: { available?: boolean; sizeBytes?: number } | null) => {
-        if (data && typeof data.available === 'boolean') {
-          setApkInfo({ available: data.available, sizeBytes: data.sizeBytes });
-        }
-      })
-      .catch(() => {});
+      fetch(apiUrl('/api/download/apk/status'))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { available?: boolean; sizeBytes?: number } | null) => {
+          if (data && typeof data.available === 'boolean') {
+            setApkInfo({ available: data.available, sizeBytes: data.sizeBytes });
+          }
+        })
+        .catch(() => {});
+    }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const loadVoices = () => {
@@ -137,7 +149,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const readyModelsCount = aiStatus
     ? aiStatus.models.filter((m) => m.status === 'ready').length
-    : 5;
+    : 2;
 
   const handleToggleDailyReminder = async () => {
     const nextEnabled = !settings.dailyReminderEnabled;
@@ -181,7 +193,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTestingVoice(true);
     const sample = 'Welcome to Epique Study. Let us explore this concept clearly step by step.';
     try {
-      if (settings.ttsProvider !== 'browser') {
+      if (isNativeAndroid()) {
+        nativeStopAndroidTts();
+        if (settings.ttsProvider !== 'browser') {
+          const nativeAudio = await nativeTtsRequest(sample, settings.ttsVoice);
+          if (nativeAudio?.base64Audio && nativeAudio?.mimeType) {
+            const audio = new Audio(`data:${nativeAudio.mimeType};base64,${nativeAudio.base64Audio}`);
+            audio.playbackRate = settings.voiceRate;
+            audio.onended = () => setTestingVoice(false);
+            audio.onerror = () => setTestingVoice(false);
+            await audio.play();
+            return;
+          }
+        }
+        if (nativeSpeakWithAndroidTts(sample, settings.voiceRate)) {
+          window.setTimeout(() => setTestingVoice(false), 3800);
+          return;
+        }
+      } else if (settings.ttsProvider !== 'browser') {
         const resp = await fetch(apiUrl('/api/ai/tts'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -400,7 +429,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
             <span className="text-[11px] font-tabular font-medium text-neutral-500 dark:text-neutral-400 shrink-0">
-              {readyModelsCount}/{aiStatus?.models.length ?? 5} ready ·{' '}
+              {readyModelsCount}/{aiStatus?.models.length ?? 2} ready ·{' '}
               {aiStatus?.hasFallbackGeminiKey ? 'Dual Keys' : 'Spike Guard'}
             </span>
           </div>
@@ -434,7 +463,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex flex-col gap-0.5 text-[11px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
             <p>{activeReliabilityObj.desc}</p>
             <p className="font-tabular">
-              Pool: Gemini 3.5/3.6 · Backup:{' '}
+              Pool: Gemini 3.5 / 4 · Backup:{' '}
               {aiStatus?.hasGroqBackup
                 ? 'Groq Active'
                 : aiStatus?.hasOpenRouterBackup

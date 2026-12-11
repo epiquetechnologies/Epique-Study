@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
   Bell,
   Home,
@@ -88,7 +88,8 @@ import {
   saveMetaOffline,
   saveWhiteboardSnapshotOffline,
 } from './utils/offlineDb';
-import { apiUrl } from './utils/api';
+import { apiUrl, isNativeAndroid } from './utils/api';
+import { nativeTutorRequest } from './utils/mobileServices';
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
 import { BetaAccessGate } from './components/BetaAccessGate';
 import { BrandLogo } from './components/BrandLogo';
@@ -276,6 +277,26 @@ export default function App() {
     }
   }, [settings.theme]);
 
+  // Keep locked chat viewports exact on Android WebView / mobile browsers when keyboard opens/closes
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncViewportHeight = () => {
+      const h = window.visualViewport?.height || window.innerHeight;
+      if (h > 0) {
+        document.documentElement.style.setProperty('--app-vh', `${Math.round(h)}px`);
+      }
+    };
+    syncViewportHeight();
+    window.addEventListener('resize', syncViewportHeight, { passive: true });
+    window.visualViewport?.addEventListener('resize', syncViewportHeight);
+    window.visualViewport?.addEventListener('scroll', syncViewportHeight);
+    return () => {
+      window.removeEventListener('resize', syncViewportHeight);
+      window.visualViewport?.removeEventListener('resize', syncViewportHeight);
+      window.visualViewport?.removeEventListener('scroll', syncViewportHeight);
+    };
+  }, []);
+
   // Android Native Hardware Back Button Handler
   useEffect(() => {
     window.__epiqueHandleAndroidBack = () => {
@@ -383,7 +404,7 @@ export default function App() {
 
   // Reconcile stored Beta token against server on mount (preserves offline usability)
   useEffect(() => {
-    if (!betaToken) return;
+    if (!betaToken || isNativeAndroid()) return;
     if (betaToken.startsWith('native_beta:')) {
       // Offline / standalone APK token - keep valid
       return;
@@ -442,6 +463,22 @@ export default function App() {
       prompt: string,
       context?: { subject?: string; syllabus?: SyllabusBoard },
     ): Promise<{ text: string }> => {
+      if (isNativeAndroid()) {
+        const nativePayload = await nativeTutorRequest({
+          prompt,
+          subject: context?.subject || 'General',
+          syllabus: context?.syllabus || settingsRef.current.syllabus,
+          toneRatio: settingsRef.current.toneRatio ?? 35,
+          autoDrawDiagrams: false,
+          boardUsageRatio: 0,
+        });
+        return {
+          text:
+            (typeof nativePayload.replyMarkdown === 'string' && nativePayload.replyMarkdown) ||
+            'Study guidance processed.',
+        };
+      }
+
       const resp = await fetch(apiUrl('/api/ai/tutor'), {
         method: 'POST',
         headers: {
@@ -989,7 +1026,7 @@ export default function App() {
 
       const historyMsgs = shouldAppendUserMsg ? existingMsgs : existingMsgs.slice(0, -1);
 
-      const requestBody = JSON.stringify({
+      const tutorInput = {
         prompt,
         courseTitle: course.title,
         subject: course.subject,
@@ -1009,7 +1046,7 @@ export default function App() {
         boardUsageRatio: settings.boardUsageRatio ?? (settings.autoDrawDiagrams === false ? 0 : 35),
         aiReliabilityMode: settings.aiReliabilityMode || 'adaptive',
         toneRatio: settings.toneRatio ?? 35,
-      });
+      };
 
       type TutorApiPayload = {
         error?: string;
@@ -1027,28 +1064,33 @@ export default function App() {
         widgets?: StudyWidget[];
       };
 
-      const resp = await fetch(apiUrl('/api/ai/tutor'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(betaTokenRef.current ? { 'x-beta-token': betaTokenRef.current } : {}),
-          ...(!profile.isGuest ? { 'x-user-uid': profile.uid } : {}),
-        },
-        body: requestBody,
-      });
-      const payload = await parseJsonSafe<TutorApiPayload>(resp);
-      if (!resp.ok) {
-        if (payload.code === 'BETA_REQUIRED') {
-          setBetaToken('');
-          writeStorageSafe(LS_BETA_TOKEN, '');
-        } else if (payload.code === 'GUEST_TRIAL_EXPIRED') {
-          setServerTrialExpired(true);
+      let payload: TutorApiPayload;
+      if (isNativeAndroid()) {
+        payload = (await nativeTutorRequest(tutorInput)) as TutorApiPayload;
+      } else {
+        const resp = await fetch(apiUrl('/api/ai/tutor'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(betaTokenRef.current ? { 'x-beta-token': betaTokenRef.current } : {}),
+            ...(!profile.isGuest ? { 'x-user-uid': profile.uid } : {}),
+          },
+          body: JSON.stringify(tutorInput),
+        });
+        payload = await parseJsonSafe<TutorApiPayload>(resp);
+        if (!resp.ok) {
+          if (payload.code === 'BETA_REQUIRED') {
+            setBetaToken('');
+            writeStorageSafe(LS_BETA_TOKEN, '');
+          } else if (payload.code === 'GUEST_TRIAL_EXPIRED') {
+            setServerTrialExpired(true);
+          }
+          const msg = payload.error || 'Unable to generate AI tutor response.';
+          if (resp.status === 503 || resp.status === 429 || payload.temporaryBusy) {
+            throw new TutorBusyError(msg, payload.retryAfterMs ?? 6000);
+          }
+          throw new Error(msg);
         }
-        const msg = payload.error || 'Unable to generate AI tutor response.';
-        if (resp.status === 503 || resp.status === 429 || payload.temporaryBusy) {
-          throw new TutorBusyError(msg, payload.retryAfterMs ?? 6000);
-        }
-        throw new Error(msg);
       }
 
       const normalizedDiagram =
@@ -1295,7 +1337,7 @@ export default function App() {
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
     const start = touchStartRef.current;
     touchStartRef.current = null;
-    if (!start || start.insideBoard) return;
+    if (!start || start.insideBoard || section === 'studio' || (section === 'community' && mobileChatOpen)) return;
 
     const touch = e.changedTouches[0];
     const dx = touch.clientX - start.x;
@@ -1383,13 +1425,15 @@ export default function App() {
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         className={`${
-          section === 'community' ? 'h-[100dvh] overflow-hidden' : 'min-h-screen'
+          section === 'studio' || section === 'community'
+            ? 'h-[100dvh] [height:var(--app-vh,100dvh)] overflow-hidden'
+            : 'min-h-screen'
         } flex flex-col bg-[#F4F4F6] dark:bg-[#0B0B0D] text-neutral-950 dark:text-neutral-50 transition-colors`}
       >
         {/* Minimalist Top Bar with Custom Book BrandLogo & Tablet-Safe Compactness */}
         {section !== 'studio' && (
           <header className="sticky top-0 z-30 relative shrink-0">
-            <div className="h-[52px] md:h-[60px] bg-[#F4F4F6]/90 dark:bg-[#0B0B0D]/90 backdrop-blur-xl">
+            <div className="h-[52px] md:h-[60px] bg-[#F4F4F6]/[0.98] dark:bg-[#0B0B0D]/[0.98] md:bg-[#F4F4F6]/90 md:dark:bg-[#0B0B0D]/90 md:backdrop-blur-xl">
               <div className="max-w-7xl mx-auto h-full px-2.5 sm:px-4 lg:px-6 flex items-center justify-between gap-1.5 sm:gap-2 lg:gap-4">
                 <button
                   type="button"
@@ -1558,25 +1602,19 @@ export default function App() {
         <main
           className={
             section === 'studio'
-              ? 'flex-1 w-full p-0 overflow-hidden'
+              ? 'flex-1 min-h-0 flex flex-col w-full p-0 overflow-hidden'
               : section === 'community'
                 ? 'flex-1 min-h-0 w-full max-w-7xl mx-auto px-2 sm:px-5 lg:px-6 pt-1 pb-2 md:pb-4 overflow-hidden flex flex-col'
                 : 'flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-1 md:pt-3'
           }
         >
-          <AnimatePresence initial={false} mode="wait">
-            <motion.div
-              key={section}
-              initial={{ opacity: 0.94, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0.94, y: -4 }}
-              transition={{ duration: 0.14, ease: 'easeOut' }}
-              className={
-                section === 'studio' || section === 'community'
-                  ? 'flex-1 min-h-0 h-full flex flex-col'
-                  : undefined
-              }
-            >
+          <div
+            className={
+              section === 'studio' || section === 'community'
+                ? 'flex-1 min-h-0 h-full flex flex-col'
+                : undefined
+            }
+          >
               {section === 'home' && (
                 <HomeView
                   courses={courses}
@@ -1682,8 +1720,7 @@ export default function App() {
                   onOpenProfileEdit={() => setProfileEditOpen(true)}
                 />
               )}
-            </motion.div>
-          </AnimatePresence>
+          </div>
         </main>
 
         {/* Minimalist Compact Desktop Footer */}
@@ -1736,7 +1773,7 @@ export default function App() {
             />
             <nav
               aria-label="Mobile section navigation"
-              className="md:hidden fixed bottom-3.5 left-5 right-5 mx-auto z-30 w-auto max-w-[350px] h-[46px] p-1 rounded-full bg-white/92 dark:bg-[#18181D]/92 shadow-[0_10px_30px_rgba(0,0,0,0.13)] backdrop-blur-xl"
+              className="md:hidden fixed bottom-3.5 left-5 right-5 mx-auto z-30 w-auto max-w-[350px] h-[46px] p-1 rounded-full bg-white/[0.97] dark:bg-[#18181D]/[0.97] shadow-[0_10px_30px_rgba(0,0,0,0.13)]"
             >
               <div className="flex items-center justify-between h-full gap-1">
                 {(

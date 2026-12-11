@@ -1307,7 +1307,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-3 lg:gap-4 h-full overflow-hidden pb-[70px] md:pb-0">
+    <div
+      className={`flex-1 min-h-0 flex flex-col md:flex-row gap-3 lg:gap-4 h-full overflow-hidden ${
+        selectedConvId ? 'pb-0' : 'pb-[70px] md:pb-0'
+      }`}
+    >
       {/* Hidden File Inputs (Gallery, Camera, Document, Avatars) */}
       <input
         ref={photoInputRef}
@@ -1355,7 +1359,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         }`}
       >
         {/* Top Frosted Header & Sleek Scholar ID Pill */}
-        <div className="p-3.5 sm:p-4 bg-white/95 dark:bg-[#16161A]/95 backdrop-blur-xl space-y-3 shrink-0 z-10 border-b border-black/[0.04] dark:border-white/[0.05]">
+        <div className="p-3.5 sm:p-4 bg-white/[0.98] dark:bg-[#16161A]/[0.98] md:bg-white/95 md:dark:bg-[#16161A]/95 md:backdrop-blur-xl space-y-3 shrink-0 z-10 border-b border-black/[0.04] dark:border-white/[0.05]">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold tracking-tight text-neutral-950 dark:text-white leading-tight">
@@ -2112,7 +2116,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         {activeConversation && activeConvMeta ? (
           <>
             {/* Sticky Frosted Chat Header — Group header strictly shows ONLY Subject under title */}
-            <header className="px-3.5 sm:px-5 py-3 bg-white/95 dark:bg-[#16161A]/95 backdrop-blur-xl border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-2 shrink-0 z-10">
+            <header className="px-3.5 sm:px-5 py-2.5 sm:py-3 bg-white/[0.98] dark:bg-[#16161A]/[0.98] md:bg-white/95 md:dark:bg-[#16161A]/95 md:backdrop-blur-xl border-b border-black/[0.05] dark:border-white/[0.06] flex items-center justify-between gap-2 shrink-0 z-10">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <button
                   type="button"
@@ -2875,8 +2879,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               </div>
             )}
 
-            {/* Sticky Frosted Composer Bar */}
-            <footer className="relative p-3 sm:px-4 sm:py-3 bg-white/95 dark:bg-[#16161A]/95 backdrop-blur-xl border-t border-black/[0.05] dark:border-white/[0.06] shrink-0">
+            {/* Sticky Composer Bar — Pinned strictly to bottom on mobile */}
+            <footer className="relative p-2.5 sm:px-4 sm:py-3 bg-white/[0.98] dark:bg-[#16161A]/[0.98] md:bg-white/95 md:dark:bg-[#16161A]/95 md:backdrop-blur-xl border-t border-black/[0.05] dark:border-white/[0.06] shrink-0">
               {/* Attachments Popover (Gallery, Camera, Document, Voice Note, Session) */}
               <AnimatePresence>
                 {showAttachMenu && (
