@@ -982,6 +982,43 @@ async function startServer() {
     return res.sendFile(apkPath);
   });
 
+  const resolveExePath = (): string | null => {
+    const candidates = [
+      path.resolve(process.cwd(), 'main.exe'),
+      path.resolve(process.cwd(), 'windows', 'Epique-Study-Studio.exe'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  };
+
+  app.get('/api/download/windows/status', (_req, res) => {
+    const exePath = resolveExePath();
+    if (!exePath) {
+      return res.json({ available: false });
+    }
+    const stat = fs.statSync(exePath);
+    return res.json({
+      available: true,
+      filename: 'Epique-Study-Studio.exe',
+      sizeBytes: stat.size,
+    });
+  });
+
+  app.get(['/api/download/windows', '/api/download/exe'], (_req, res) => {
+    const exePath = resolveExePath();
+    if (!exePath) {
+      return res.status(404).json({ error: 'Windows .exe has not been built yet.' });
+    }
+    res.setHeader('Content-Type', 'application/vnd.microsoft.portable-executable');
+    res.setHeader('Content-Disposition', 'attachment; filename="Epique-Study-Studio.exe"');
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(exePath);
+  });
+
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API route not found.' });
   });

@@ -8,12 +8,18 @@ coverage/
 !.env.example
 .data/
 
-# Android build outputs & binary artifacts
+# Android & Windows build outputs & binary artifacts
 *.apk
 !main.apk
 *.aar
 *.aab
 apk/
+*.exe
+!main.exe
+windows/dist.zip
+windows/*.res.o
+windows/*.exe
+!windows/Epique-Study-Studio.exe
 .gradle/
 android/.gradle/
 android/**/build/
