@@ -87,49 +87,13 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
   }, {
     "url": "index.html",
-    "revision": "2253f4e3bde519d430d0e0007ec81881"
+    "revision": "0c673cf5f15a34d7989cba2ffb5a0d53"
   }, {
     "url": "icon.svg",
     "revision": "138130c2cced4b00a57d6edba0fef8fc"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "0556cee537592ca4865b444d818e66df"
-  }, {
-    "url": "src/assets/images/subject_physics_art_1796735882710.jpg",
-    "revision": "a6a966cb597044fe2a107c5861635b46"
-  }, {
-    "url": "src/assets/images/subject_math_art_1796735881133.jpg",
-    "revision": "c4d24c6d98e9ff373a51e58e56ad5738"
-  }, {
-    "url": "src/assets/images/subject_geography_art_1796735883004.jpg",
-    "revision": "0baa399b3103154989db1dd5b81e81fc"
-  }, {
-    "url": "src/assets/images/subject_cs_art_1796735882514.jpg",
-    "revision": "1a42588884779711bfc87cfbf4dce846"
-  }, {
-    "url": "src/assets/images/subject_chemistry_art_1796735882389.jpg",
-    "revision": "8a7d4f944a406c2d676e357fab04398a"
-  }, {
-    "url": "src/assets/images/subject_biology_art_1796735881341.jpg",
-    "revision": "af1c727217f769dc3c369c866f00acdc"
-  }, {
-    "url": "src/assets/images/leaderboard_podium_minimal_1796665373827.jpg",
-    "revision": "6b32f0b4c8a9a6b47cfe816ea88e972e"
-  }, {
-    "url": "src/assets/images/hero_study_atelier_1796658630790.jpg",
-    "revision": "5d34a7cfa2a76ad7392a115ea16dcd4b"
-  }, {
-    "url": "src/assets/images/course_physics_mechanics_1796658632072.jpg",
-    "revision": "4469f649aa7b92a1f41aac19d435501d"
-  }, {
-    "url": "src/assets/images/course_organic_chem_1796658632762.jpg",
-    "revision": "ad66977508706e3fa17a5ace43a1c08e"
-  }, {
-    "url": "src/assets/images/course_geography_earth_1796658631936.jpg",
-    "revision": "1ef5f50af234adfc148d11e2ac697e01"
-  }, {
-    "url": "src/assets/images/course_calculus_waves_1796658632221.jpg",
-    "revision": "d0cd5c8fafa8bdc1b7a7d9f09e03dbb4"
   }, {
     "url": "fonts/Lora-Regular.ttf",
     "revision": "893d31492f14f8e1d567a557ba2898f7"
@@ -143,16 +107,16 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-B_dfWLHp.js",
     "revision": null
   }, {
-    "url": "assets/index.es-BfEcIG0Z.js",
+    "url": "assets/index.es-Ci2Ss8_g.js",
     "revision": null
   }, {
-    "url": "assets/index-FiYtqBCm.css",
+    "url": "assets/index-Dzn_xOEq.js",
     "revision": null
   }, {
-    "url": "assets/index-DHY4r-6S.js",
+    "url": "assets/index-DZjQov3a.css",
     "revision": null
   }, {
-    "url": "assets/html2canvas-LW7ToxrO.js",
+    "url": "assets/html2canvas-Vx6gGDmX.js",
     "revision": null
   }, {
     "url": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
@@ -375,15 +339,6 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "assets/images/course_calculus_waves_1796658632221.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/images__2__973d014c.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/images__1__0014a0c5.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/images_093f9cc2.jpg",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",

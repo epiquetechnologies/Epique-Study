@@ -18,6 +18,7 @@ import android.util.Base64;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -170,7 +171,14 @@ public class MainActivity extends BridgeActivity {
                 ws.setBuiltInZoomControls(false);
                 ws.setDisplayZoomControls(false);
             }
+            CookieManager cookieManager = CookieManager.getInstance();
+            cookieManager.setAcceptCookie(true);
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
             webView.addJavascriptInterface(new EpiqueAndroidBridge(), "EpiqueAndroid");
+            if (savedInstanceState == null && getBridge().getAppUrl() != null) {
+                webView.stopLoading();
+                webView.loadUrl(getBridge().getAppUrl());
+            }
             webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
                 if (url == null) return;
                 if (url.startsWith("data:")) {

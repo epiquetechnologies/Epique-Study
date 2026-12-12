@@ -1,4 +1,5 @@
 import type { DiagramSpec, DiagramStep } from '../types/study';
+import { evaluateSafeExpression, normalizeMathExpression } from './safeExpr';
 
 export const DIAGRAM_VIEWBOX_WIDTH = 800;
 export const DIAGRAM_VIEWBOX_HEIGHT = 520;
@@ -776,6 +777,109 @@ export const PRESET_DIAGRAMS: Record<string, DiagramSpec> = {
       { id: 'eq-lbl', kind: 'text', x1: 408, y1: 248, label: 'Equilibrium E (Q*, P*)', color: '#2563EB' },
     ],
   },
+  bohrAtom: {
+    title: 'Bohr Atomic Shell Model: Carbon-12 (2, 4)',
+    subject: 'Chemistry',
+    caption: 'Central nucleus (6 protons, 6 neutrons) surrounded by K (n=1, 2e⁻) and L (n=2, 4 valence e⁻) shells.',
+    steps: [
+      { id: 'shell-2', kind: 'circle', cx: 390, cy: 262, r: 168, color: '#64748B', dashed: true, strokeWidth: 2 },
+      { id: 'shell-1', kind: 'circle', cx: 390, cy: 262, r: 96, color: '#2563EB', strokeWidth: 2 },
+      { id: 'nucleus', kind: 'circle', cx: 390, cy: 262, r: 34, color: '#DC2626', fill: 'rgba(220,38,38,0.16)', strokeWidth: 3, label: '6p⁺ 6n⁰' },
+      { id: 'e1', kind: 'circle', cx: 390, cy: 166, r: 8, color: '#2563EB', fill: '#2563EB' },
+      { id: 'e2', kind: 'circle', cx: 390, cy: 358, r: 8, color: '#2563EB', fill: '#2563EB' },
+      { id: 'e3', kind: 'circle', cx: 390, cy: 94, r: 8, color: '#D97706', fill: '#D97706' },
+      { id: 'e4', kind: 'circle', cx: 558, cy: 262, r: 8, color: '#D97706', fill: '#D97706' },
+      { id: 'e5', kind: 'circle', cx: 390, cy: 430, r: 8, color: '#D97706', fill: '#D97706' },
+      { id: 'e6', kind: 'circle', cx: 222, cy: 262, r: 8, color: '#D97706', fill: '#D97706' },
+      { id: 'lbl-k', kind: 'text', x1: 492, y1: 186, label: 'Inner K Shell (2e⁻)', color: '#2563EB' },
+      { id: 'lbl-l', kind: 'text', x1: 545, y1: 118, label: 'Valence Shell L (4e⁻)', color: '#D97706' },
+      { id: 'lbl-cfg', kind: 'text', x1: 86, y1: 84, label: 'Config: 2, 4  (1s² 2s² 2p²)', color: '#171717' },
+    ],
+  },
+  concaveLensOptics: {
+    title: 'Converging Convex Lens Ray Diagram (Object Beyond 2F)',
+    subject: 'Physics',
+    caption: 'Parallel ray refracts through principal focus F; central ray passes undeviated to form a real, inverted, diminished image.',
+    steps: [
+      { id: 'principal-axis', kind: 'line', x1: 68, y1: 270, x2: 736, y2: 270, color: '#64748B', dashed: true, strokeWidth: 2, label: 'Principal Axis' },
+      { id: 'lens-axis', kind: 'line', x1: 400, y1: 72, x2: 400, y2: 468, color: '#94A3B8', dashed: true, strokeWidth: 1.5 },
+      { id: 'lens-shape', kind: 'path', d: 'M 400 92 C 428 178 428 362 400 448 C 372 362 372 178 400 92 Z', color: '#2563EB', fill: 'rgba(37,99,235,0.14)', strokeWidth: 3 },
+      { id: 'f1', kind: 'circle', cx: 290, cy: 270, r: 5, color: '#171717', fill: '#171717' },
+      { id: 'f1-lbl', kind: 'text', x1: 284, y1: 294, label: 'F', color: '#171717' },
+      { id: '2f1', kind: 'circle', cx: 180, cy: 270, r: 5, color: '#171717', fill: '#171717' },
+      { id: '2f1-lbl', kind: 'text', x1: 170, y1: 294, label: '2F', color: '#171717' },
+      { id: 'f2', kind: 'circle', cx: 510, cy: 270, r: 5, color: '#171717', fill: '#171717' },
+      { id: 'f2-lbl', kind: 'text', x1: 504, y1: 294, label: 'F′', color: '#171717' },
+      { id: '2f2', kind: 'circle', cx: 620, cy: 270, r: 5, color: '#171717', fill: '#171717' },
+      { id: '2f2-lbl', kind: 'text', x1: 612, y1: 294, label: '2F′', color: '#171717' },
+      { id: 'obj-arrow', kind: 'arrow', x1: 136, y1: 270, x2: 136, y2: 158, color: '#059669', strokeWidth: 3.5, label: 'Object' },
+      { id: 'ray1-a', kind: 'arrow', x1: 136, y1: 158, x2: 400, y2: 158, color: '#DC2626', strokeWidth: 2.5 },
+      { id: 'ray1-b', kind: 'arrow', x1: 400, y1: 158, x2: 590, y2: 352, color: '#DC2626', strokeWidth: 2.5, label: 'Through F′' },
+      { id: 'ray2', kind: 'arrow', x1: 136, y1: 158, x2: 590, y2: 352, color: '#D97706', strokeWidth: 2.5, label: 'Optical Centre' },
+      { id: 'img-arrow', kind: 'arrow', x1: 565, y1: 270, x2: 565, y2: 342, color: '#7C3AED', strokeWidth: 3.5, label: 'Real Inverted Image' },
+      { id: 'lens-eq', kind: 'text', x1: 86, y1: 72, label: '1/f = 1/u + 1/v   ·   Real, Inverted, Diminished (between F′ & 2F′)', color: '#2563EB' },
+    ],
+  },
+  leafPhotosynthesis: {
+    title: 'Chloroplast: Light-Dependent Stage & Calvin Cycle',
+    subject: 'Biology',
+    caption: 'Solar energy splits H₂O in thylakoid membranes to yield ATP + NADPH, driving CO₂ fixation into glucose in the stroma.',
+    steps: [
+      { id: 'outer-mem', kind: 'ellipse', cx: 400, cy: 266, rx: 300, ry: 172, color: '#059669', fill: 'rgba(5,150,105,0.08)', strokeWidth: 3.5 },
+      { id: 'inner-mem', kind: 'ellipse', cx: 400, cy: 266, rx: 282, ry: 154, color: '#10B981', dashed: true, strokeWidth: 2 },
+      { id: 'grana-1', kind: 'ellipse', cx: 245, cy: 266, rx: 46, ry: 22, color: '#047857', fill: 'rgba(4,120,87,0.28)', strokeWidth: 2.5 },
+      { id: 'grana-2', kind: 'ellipse', cx: 245, cy: 234, rx: 46, ry: 22, color: '#047857', fill: 'rgba(4,120,87,0.28)', strokeWidth: 2.5 },
+      { id: 'grana-3', kind: 'ellipse', cx: 245, cy: 298, rx: 46, ry: 22, color: '#047857', fill: 'rgba(4,120,87,0.28)', strokeWidth: 2.5, label: 'Thylakoid' },
+      { id: 'calvin-ring', kind: 'circle', cx: 530, cy: 266, r: 72, color: '#2563EB', fill: 'rgba(37,99,235,0.08)', strokeWidth: 3, label: 'Calvin Cycle' },
+      { id: 'sun-in', kind: 'arrow', x1: 120, y1: 108, x2: 205, y2: 212, color: '#D97706', strokeWidth: 3, label: 'Sunlight + H₂O' },
+      { id: 'atp-out', kind: 'arrow', x1: 295, y1: 244, x2: 452, y2: 244, color: '#DC2626', strokeWidth: 2.5, label: 'ATP + NADPH' },
+      { id: 'adp-back', kind: 'arrow', x1: 452, y1: 290, x2: 295, y2: 290, color: '#64748B', dashed: true, strokeWidth: 2, label: 'ADP + NADP⁺' },
+      { id: 'co2-in', kind: 'arrow', x1: 530, y1: 112, x2: 530, y2: 190, color: '#171717', strokeWidth: 2.5, label: 'CO₂ (Stroma)' },
+      { id: 'o2-out', kind: 'arrow', x1: 245, y1: 326, x2: 245, y2: 460, color: '#059669', strokeWidth: 2.5, label: 'O₂ Released' },
+      { id: 'glucose-out', kind: 'arrow', x1: 530, y1: 342, x2: 530, y2: 460, color: '#7C3AED', strokeWidth: 2.5, label: 'Glucose (C₆H₁₂O₆)' },
+      { id: 'eq-photo', kind: 'text', x1: 250, y1: 72, label: '6CO₂ + 6H₂O  →  C₆H₁₂O₆ + 6O₂', color: '#047857' },
+    ],
+  },
+  titrationSetup: {
+    title: 'Volumetric Acid-Base Titration Apparatus',
+    subject: 'Chemistry',
+    caption: 'Burette delivers standard titrant dropwise into conical flask until indicator shows sharp endpoint colour change.',
+    steps: [
+      { id: 'stand-base', kind: 'rect', x1: 200, y1: 452, w: 260, h: 16, color: '#64748B', fill: 'rgba(100,116,139,0.25)' },
+      { id: 'stand-rod', kind: 'line', x1: 240, y1: 76, x2: 240, y2: 452, color: '#64748B', strokeWidth: 5 },
+      { id: 'clamp', kind: 'line', x1: 240, y1: 170, x2: 374, y2: 170, color: '#475569', strokeWidth: 4 },
+      { id: 'burette-tube', kind: 'rect', x1: 376, y1: 68, w: 28, h: 205, color: '#2563EB', fill: 'rgba(37,99,235,0.08)', strokeWidth: 2.5 },
+      { id: 'burette-meniscus', kind: 'line', x1: 378, y1: 132, x2: 402, y2: 132, color: '#2563EB', strokeWidth: 2.5 },
+      { id: 'tap', kind: 'circle', cx: 390, cy: 258, r: 9, color: '#DC2626', fill: '#DC2626' },
+      { id: 'flask-body', kind: 'path', d: 'M 366 320 L 414 320 L 462 436 C 466 446 458 450 448 450 L 332 450 C 322 450 314 446 318 436 Z', color: '#171717', fill: 'rgba(236,72,153,0.12)', strokeWidth: 3 },
+      { id: 'drop', kind: 'circle', cx: 390, cy: 294, r: 4, color: '#2563EB', fill: '#2563EB' },
+      { id: 'lbl-bur', kind: 'text', x1: 422, y1: 118, label: 'Burette (Titrant ±0.05 cm³)', color: '#2563EB' },
+      { id: 'lbl-tap', kind: 'text', x1: 422, y1: 262, label: 'Stopcock (Dropwise control)', color: '#DC2626' },
+      { id: 'lbl-flask', kind: 'text', x1: 472, y1: 398, label: 'Conical Flask + Indicator', color: '#171717' },
+      { id: 'formula-mol', kind: 'text', x1: 72, y1: 72, label: 'n₁ / n₂ = (C₁V₁) / (C₂V₂)', color: '#2563EB' },
+    ],
+  },
+  binaryTreeCs: {
+    title: 'Binary Search Tree (BST) Traversal & Invariant',
+    subject: 'Computer Science',
+    caption: 'Every left descendant key < node key < right descendant key, enabling O(h) lookup and sorted in-order traversal.',
+    steps: [
+      { id: 'e-50-30', kind: 'line', x1: 400, y1: 118, x2: 245, y2: 222, color: '#64748B', strokeWidth: 2.5 },
+      { id: 'e-50-70', kind: 'line', x1: 400, y1: 118, x2: 555, y2: 222, color: '#64748B', strokeWidth: 2.5 },
+      { id: 'e-30-20', kind: 'line', x1: 245, y1: 222, x2: 155, y2: 336, color: '#64748B', strokeWidth: 2.5 },
+      { id: 'e-30-40', kind: 'line', x1: 245, y1: 222, x2: 335, y2: 336, color: '#64748B', strokeWidth: 2.5 },
+      { id: 'e-70-60', kind: 'line', x1: 555, y1: 222, x2: 465, y2: 336, color: '#64748B', strokeWidth: 2.5 },
+      { id: 'e-70-85', kind: 'line', x1: 555, y1: 222, x2: 645, y2: 336, color: '#64748B', strokeWidth: 2.5 },
+      { id: 'n-50', kind: 'circle', cx: 400, cy: 118, r: 28, color: '#2563EB', fill: 'rgba(37,99,235,0.16)', strokeWidth: 3, label: '50' },
+      { id: 'n-30', kind: 'circle', cx: 245, cy: 222, r: 26, color: '#171717', fill: '#FFFFFF', strokeWidth: 2.5, label: '30' },
+      { id: 'n-70', kind: 'circle', cx: 555, cy: 222, r: 26, color: '#171717', fill: '#FFFFFF', strokeWidth: 2.5, label: '70' },
+      { id: 'n-20', kind: 'circle', cx: 155, cy: 336, r: 24, color: '#059669', fill: 'rgba(5,150,105,0.14)', strokeWidth: 2.5, label: '20' },
+      { id: 'n-40', kind: 'circle', cx: 335, cy: 336, r: 24, color: '#059669', fill: 'rgba(5,150,105,0.14)', strokeWidth: 2.5, label: '40' },
+      { id: 'n-60', kind: 'circle', cx: 465, cy: 336, r: 24, color: '#059669', fill: 'rgba(5,150,105,0.14)', strokeWidth: 2.5, label: '60' },
+      { id: 'n-85', kind: 'circle', cx: 645, cy: 336, r: 24, color: '#059669', fill: 'rgba(5,150,105,0.14)', strokeWidth: 2.5, label: '85' },
+      { id: 'inorder-lbl', kind: 'text', x1: 170, y1: 432, label: 'In-order (L → Root → R): 20, 30, 40, 50, 60, 70, 85', color: '#2563EB' },
+    ],
+  },
 };
 
 export function pickFallbackPresetForPrompt(prompt: string, subject: string): DiagramSpec | null {
@@ -783,11 +887,23 @@ export function pickFallbackPresetForPrompt(prompt: string, subject: string): Di
   if (/\b(heart|cardiac|ventricle|atrium|aorta|circulation|vena cava)\b/.test(text)) {
     return PRESET_DIAGRAMS.humanHeart;
   }
+  if (/\b(photosynthesis|chloroplast|thylakoid|calvin cycle|chlorophyll|stroma)\b/.test(text)) {
+    return PRESET_DIAGRAMS.leafPhotosynthesis;
+  }
   if (/\b(enzyme|substrate|active site|lock[- ]and[- ]key|cataly[sz])\b/.test(text)) {
     return PRESET_DIAGRAMS.enzymeLockKey;
   }
   if (/\b(cell|mitochondria|nucleus|organelle|cytoplasm)\b/.test(text)) {
     return PRESET_DIAGRAMS.animalCell;
+  }
+  if (/\b(titration|burette|conical flask|phenolphthalein|methyl orange|endpoint)\b/.test(text)) {
+    return PRESET_DIAGRAMS.titrationSetup;
+  }
+  if (/\b(bohr|atom|electron shell|valence shell|orbital|electron configuration)\b/.test(text)) {
+    return PRESET_DIAGRAMS.bohrAtom;
+  }
+  if (/\b(lens|converging|diverging|focal length|refraction|ray diagram|optics)\b/.test(text)) {
+    return PRESET_DIAGRAMS.concaveLensOptics;
   }
   if (/\b(quadratic|parabola|vertex|discriminant|y\s*=\s*x\^2)\b/.test(text)) {
     return PRESET_DIAGRAMS.quadraticParabola;
@@ -803,6 +919,9 @@ export function pickFallbackPresetForPrompt(prompt: string, subject: string): Di
   }
   if (/\b(wave|wavelength|crest|trough|amplitude|frequency)\b/.test(text)) {
     return PRESET_DIAGRAMS.waveTransverse;
+  }
+  if (/\b(binary tree|bst|tree traversal|in-order|pre-order|post-order)\b/.test(text)) {
+    return PRESET_DIAGRAMS.binaryTreeCs;
   }
   if (/\b(binary search|divide and conquer|sorted array)\b/.test(text)) {
     return PRESET_DIAGRAMS.csBinarySearch;
@@ -826,8 +945,224 @@ export function pickFallbackPresetForPrompt(prompt: string, subject: string): Di
 }
 
 /**
- * Generates a structured visual Concept Map / Step Schematic when an arbitrary prompt
- * references the whiteboard but no custom vector diagram or preset matched.
+ * Generates an accurate Cartesian vector graph DiagramSpec for any math function expression f(x),
+ * using deterministic numerical sampling (zero AI guesswork, free-tier instantaneous).
+ */
+export function buildMathGraphDiagram(
+  rawExpr: string,
+  opts?: { xMin?: number; xMax?: number; title?: string; color?: string },
+): DiagramSpec | null {
+  const normalizedExpr = normalizeMathExpression(rawExpr);
+  if (!normalizedExpr) return null;
+
+  const xMin = opts?.xMin ?? -6;
+  const xMax = opts?.xMax ?? 6;
+  if (!(xMax > xMin)) return null;
+
+  const samples = 48;
+  const rawPts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= samples; i++) {
+    const x = xMin + ((xMax - xMin) * i) / samples;
+    const y = evaluateSafeExpression(normalizedExpr, { x });
+    if (Number.isFinite(y) && Math.abs(y) < 1e4) {
+      rawPts.push({ x, y });
+    }
+  }
+  if (rawPts.length < 4) return null;
+
+  const ys = rawPts.map((p) => p.y);
+  let yMin = Math.min(...ys, 0);
+  let yMax = Math.max(...ys, 0);
+  if (Math.abs(yMax - yMin) < 1e-3) {
+    yMin -= 4;
+    yMax += 4;
+  } else {
+    const pad = (yMax - yMin) * 0.14;
+    yMin -= pad;
+    yMax += pad;
+  }
+
+  const left = 96;
+  const right = 720;
+  const top = 66;
+  const bottom = 454;
+  const toSvgX = (x: number) => left + ((x - xMin) / (xMax - xMin)) * (right - left);
+  const toSvgY = (y: number) => bottom - ((y - yMin) / (yMax - yMin)) * (bottom - top);
+
+  const steps: DiagramStep[] = [];
+  // Subtle Cartesian gridlines
+  for (let gx = Math.ceil(xMin); gx <= Math.floor(xMax); gx += Math.max(1, Math.round((xMax - xMin) / 8))) {
+    if (gx === 0) continue;
+    const sx = toSvgX(gx);
+    steps.push({
+      id: `gx-${gx}`,
+      kind: 'line',
+      x1: sx,
+      y1: top,
+      x2: sx,
+      y2: bottom,
+      color: '#CBD5E1',
+      dashed: true,
+      strokeWidth: 1,
+    });
+  }
+  const ySpan = yMax - yMin;
+  const yStep = Math.max(1, Math.pow(10, Math.floor(Math.log10(ySpan / 5))));
+  for (let gy = Math.ceil(yMin / yStep) * yStep; gy <= yMax; gy += yStep) {
+    if (Math.abs(gy) < 1e-6) continue;
+    const sy = toSvgY(gy);
+    steps.push({
+      id: `gy-${Math.round(gy * 100)}`,
+      kind: 'line',
+      x1: left,
+      y1: sy,
+      x2: right,
+      y2: sy,
+      color: '#CBD5E1',
+      dashed: true,
+      strokeWidth: 1,
+    });
+  }
+
+  const axisY = yMin <= 0 && yMax >= 0 ? toSvgY(0) : bottom;
+  const axisX = xMin <= 0 && xMax >= 0 ? toSvgX(0) : left;
+
+  steps.push({
+    id: 'x-axis',
+    kind: 'arrow',
+    x1: left - 16,
+    y1: axisY,
+    x2: right + 20,
+    y2: axisY,
+    color: '#171717',
+    strokeWidth: 2,
+    label: 'x',
+  });
+  steps.push({
+    id: 'y-axis',
+    kind: 'arrow',
+    x1: axisX,
+    y1: bottom + 14,
+    x2: axisX,
+    y2: top - 16,
+    color: '#171717',
+    strokeWidth: 2,
+    label: 'y',
+  });
+
+  // Main sampled curve
+  const svgPoints = rawPts.map((p) => ({
+    x: Number(toSvgX(p.x).toFixed(1)),
+    y: Number(toSvgY(p.y).toFixed(1)),
+  }));
+  steps.push({
+    id: 'fn-curve',
+    kind: 'curve',
+    points: svgPoints,
+    color: opts?.color || '#2563EB',
+    strokeWidth: 3.5,
+    label: `y = ${rawExpr.replace(/^(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, '').trim()}`,
+  });
+
+  // Mark y-intercept if inside domain
+  if (xMin <= 0 && xMax >= 0) {
+    const y0 = evaluateSafeExpression(normalizedExpr, { x: 0 });
+    if (Number.isFinite(y0) && y0 >= yMin && y0 <= yMax) {
+      steps.push({
+        id: 'y-intercept',
+        kind: 'circle',
+        cx: toSvgX(0),
+        cy: toSvgY(y0),
+        r: 6,
+        color: '#059669',
+        fill: '#059669',
+      });
+      steps.push({
+        id: 'y-int-lbl',
+        kind: 'text',
+        x1: Math.min(right - 70, toSvgX(0) + 12),
+        y1: Math.max(top + 20, toSvgY(y0) - 8),
+        label: `(0, ${Number(y0.toFixed(2))})`,
+        color: '#059669',
+      });
+    }
+  }
+
+  // Mark approximate x-intercepts (zero crossings)
+  let rootCount = 0;
+  for (let i = 1; i < rawPts.length && rootCount < 3; i++) {
+    const p1 = rawPts[i - 1];
+    const p2 = rawPts[i];
+    if ((p1.y <= 0 && p2.y >= 0) || (p1.y >= 0 && p2.y <= 0)) {
+      const denom = p2.y - p1.y;
+      const rx = Math.abs(denom) < 1e-6 ? p1.x : p1.x - (p1.y * (p2.x - p1.x)) / denom;
+      rootCount += 1;
+      steps.push({
+        id: `root-${rootCount}`,
+        kind: 'circle',
+        cx: toSvgX(rx),
+        cy: toSvgY(0),
+        r: 6,
+        color: '#DC2626',
+        fill: '#DC2626',
+      });
+      steps.push({
+        id: `root-lbl-${rootCount}`,
+        kind: 'text',
+        x1: toSvgX(rx) - 18,
+        y1: Math.min(bottom + 24, toSvgY(0) + 22),
+        label: `(${Number(rx.toFixed(2))}, 0)`,
+        color: '#DC2626',
+      });
+    }
+  }
+
+  const displayExpr = rawExpr.replace(/^(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, '').trim();
+  return {
+    title: opts?.title || `Graph: y = ${displayExpr}`,
+    subject: 'Mathematics',
+    caption: `Cartesian plot of y = ${displayExpr} over x ∈ [${xMin}, ${xMax}] with intercepts marked.`,
+    steps,
+  };
+}
+
+export function tryBuildMathGraphFromPrompt(prompt: string): DiagramSpec | null {
+  const wantsGraph = /\b(graph|plot|parabola|curve|sketch|draw)\b/i.test(prompt);
+  if (!wantsGraph) return null;
+  const eqMatch = prompt.match(/(?:y|f\s*\(\s*x\s*\))\s*=\s*([A-Za-z0-9+\-*/^().\s²³π−–]{2,48})/);
+  if (eqMatch?.[1]) {
+    const cleaned = eqMatch[1].replace(/[,;?!]+$/, '').trim();
+    if (/x/i.test(cleaned)) {
+      return buildMathGraphDiagram(cleaned);
+    }
+  }
+  const plotAfterVerb = prompt.match(/\b(?:plot|graph)\s+([A-Za-z0-9+\-*/^().\s²³]{2,40})/i);
+  if (plotAfterVerb?.[1] && /x/i.test(plotAfterVerb[1]) && !/\b(the|a|an|function)\b/i.test(plotAfterVerb[1])) {
+    return buildMathGraphDiagram(plotAfterVerb[1].trim());
+  }
+  return null;
+}
+
+/**
+ * Returns true if a diagram is mostly generic rectangular boxes connected with lines/arrows
+ * (the lazy "flowchart box" pattern) with no organic curves, geometry, or scientific shapes.
+ */
+export function isBoxyFlowchartDiagram(spec: DiagramSpec | null): boolean {
+  if (!spec || spec.steps.length === 0) return false;
+  let rectCount = 0;
+  let linkCount = 0;
+  let richShapeCount = 0;
+  for (const s of spec.steps) {
+    if (s.kind === 'rect') rectCount += 1;
+    else if (s.kind === 'arrow' || s.kind === 'line') linkCount += 1;
+    else if (s.kind !== 'text') richShapeCount += 1;
+  }
+  return rectCount >= 3 && richShapeCount === 0 && linkCount >= 2;
+}
+
+/**
+ * Generates a structured visual Concept Synthesis / Orbital Ring Map when an arbitrary prompt
+ * explicitly asks for a visual schematic and no custom vector diagram or preset matched.
  */
 export function buildConceptSchematicDiagram(params: {
   title: string;
@@ -852,71 +1187,82 @@ export function buildConceptSchematicDiagram(params: {
         ];
 
   const nodePositions = [
-    { x: 100, y: 92, color: '#2563EB', fill: 'rgba(37, 99, 235, 0.10)' },
-    { x: 500, y: 92, color: '#059669', fill: 'rgba(5, 150, 105, 0.10)' },
-    { x: 100, y: 344, color: '#D97706', fill: 'rgba(217, 119, 6, 0.10)' },
-    { x: 500, y: 344, color: '#7C3AED', fill: 'rgba(124, 58, 237, 0.10)' },
+    { cx: 185, cy: 132, color: '#2563EB', fill: 'rgba(37, 99, 235, 0.12)' },
+    { cx: 615, cy: 132, color: '#059669', fill: 'rgba(5, 150, 105, 0.12)' },
+    { cx: 185, cy: 386, color: '#D97706', fill: 'rgba(217, 119, 6, 0.12)' },
+    { cx: 615, cy: 386, color: '#7C3AED', fill: 'rgba(124, 58, 237, 0.12)' },
   ];
 
   const steps: DiagramStep[] = [
     {
+      id: 'orbit-guide',
+      kind: 'ellipse',
+      cx: 400,
+      cy: 260,
+      rx: 252,
+      ry: 148,
+      color: '#CBD5E1',
+      dashed: true,
+      strokeWidth: 1.8,
+    },
+    {
       id: 'core-hub',
-      kind: 'rect',
-      x1: 270,
-      y1: 214,
-      w: 260,
-      h: 84,
+      kind: 'ellipse',
+      cx: 400,
+      cy: 260,
+      rx: 120,
+      ry: 50,
       color: '#171717',
       fill: 'rgba(23, 23, 23, 0.08)',
       strokeWidth: 3,
-      label: cleanTitle.slice(0, 32),
+      label: cleanTitle.slice(0, 26),
     },
   ];
 
   fallbackNodes.forEach((nodeLabel, idx) => {
     const pos = nodePositions[idx % nodePositions.length];
-    const centerX = pos.x + 100;
-    const centerY = pos.y + 38;
-    const hubX = centerX < 400 ? 330 : 470;
-    const hubY = centerY < 256 ? 214 : 298;
+    const hubX = pos.cx < 400 ? 302 : 498;
+    const hubY = pos.cy < 260 ? 228 : 292;
+    const endX = pos.cx < 400 ? pos.cx + 66 : pos.cx - 66;
+    const endY = pos.cy < 260 ? pos.cy + 26 : pos.cy - 26;
 
     steps.push({
       id: `link-${idx}`,
       kind: 'arrow',
       x1: hubX,
       y1: hubY,
-      x2: centerX,
-      y2: centerY < 256 ? pos.y + 78 : pos.y,
+      x2: endX,
+      y2: endY,
       color: pos.color,
       strokeWidth: 2.2,
     });
     steps.push({
       id: `node-${idx}`,
-      kind: 'rect',
-      x1: pos.x,
-      y1: pos.y,
-      w: 200,
-      h: 76,
+      kind: 'ellipse',
+      cx: pos.cx,
+      cy: pos.cy,
+      rx: 88,
+      ry: 34,
       color: pos.color,
       fill: pos.fill,
       strokeWidth: 2.5,
-      label: nodeLabel.slice(0, 26),
+      label: nodeLabel.slice(0, 24),
     });
   });
 
   steps.push({
     id: 'subject-badge',
     kind: 'text',
-    x1: 320,
+    x1: 312,
     y1: 472,
-    label: `${params.subject} Visual Study Map`,
+    label: `${params.subject} Concept Overview`,
     color: '#2563EB',
   });
 
   return {
     title: cleanTitle,
     subject: params.subject || 'General',
-    caption: `Visual concept map connecting key components of ${cleanTitle}.`,
+    caption: `Visual overview connecting core pillars of ${cleanTitle}.`,
     steps,
   };
 }

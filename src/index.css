@@ -192,3 +192,7 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.epique-desktop-window .fixed.inset-0 {
+  top: 36px;
+}

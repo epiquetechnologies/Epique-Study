@@ -88,12 +88,13 @@ import {
   saveMetaOffline,
   saveWhiteboardSnapshotOffline,
 } from './utils/offlineDb';
-import { apiUrl, isNativeAndroid } from './utils/api';
+import { apiUrl, isNativeStandaloneApp } from './utils/api';
 import { nativeTutorRequest } from './utils/mobileServices';
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
 import { BetaAccessGate } from './components/BetaAccessGate';
 import { BrandLogo } from './components/BrandLogo';
 import { CommunityView } from './components/CommunityView';
+import { DesktopTitleBar } from './components/DesktopTitleBar';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeView } from './components/HomeView';
 import { LeaderboardView } from './components/LeaderboardView';
@@ -275,6 +276,13 @@ export default function App() {
         // ignore
       }
     }
+    if (typeof window !== 'undefined' && window.EpiqueDesktop?.setSystemTheme) {
+      try {
+        window.EpiqueDesktop.setSystemTheme(isDark);
+      } catch {
+        // ignore
+      }
+    }
   }, [settings.theme]);
 
   // Keep locked chat viewports exact on Android WebView / mobile browsers when keyboard opens/closes
@@ -407,7 +415,7 @@ export default function App() {
 
   // Reconcile stored Beta token against server on mount (preserves offline usability)
   useEffect(() => {
-    if (!betaToken || isNativeAndroid()) return;
+    if (!betaToken || isNativeStandaloneApp()) return;
     if (betaToken.startsWith('native_beta:')) {
       // Offline / standalone APK token - keep valid
       return;
@@ -466,7 +474,7 @@ export default function App() {
       prompt: string,
       context?: { subject?: string; syllabus?: SyllabusBoard },
     ): Promise<{ text: string }> => {
-      if (isNativeAndroid()) {
+      if (isNativeStandaloneApp()) {
         const nativePayload = await nativeTutorRequest({
           prompt,
           subject: context?.subject || 'General',
@@ -1068,7 +1076,7 @@ export default function App() {
       };
 
       let payload: TutorApiPayload;
-      if (isNativeAndroid()) {
+      if (isNativeStandaloneApp()) {
         payload = (await nativeTutorRequest(tutorInput)) as TutorApiPayload;
       } else {
         const resp = await fetch(apiUrl('/api/ai/tutor'), {
@@ -1433,6 +1441,7 @@ export default function App() {
             : 'min-h-screen'
         } flex flex-col bg-[#F4F4F6] dark:bg-[#0B0B0D] text-neutral-950 dark:text-neutral-50 transition-colors`}
       >
+        <DesktopTitleBar theme={settings.theme} />
         {/* Minimalist Top Bar with Custom Book BrandLogo & Tablet-Safe Compactness */}
         {section !== 'studio' && (
           <header

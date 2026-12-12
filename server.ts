@@ -333,21 +333,21 @@ async function generateTutorWithRetry(
     {
       model: 'gemini-3.5-flash-lite',
       config: jsonPromptConfig,
-      timeoutMs: 8500,
+      timeoutMs: 14000,
       delayMs: 300,
       basePriority: 1,
     },
     {
       model: 'gemini-4-hydrogen',
       config: jsonPromptConfig,
-      timeoutMs: 11000,
+      timeoutMs: 18000,
       delayMs: 400,
       basePriority: 2,
     },
   ];
 
   const startedAt = Date.now();
-  const DEADLINE_MS = mode === 'ultra_fast' ? 12000 : 18000;
+  const DEADLINE_MS = mode === 'ultra_fast' ? 16000 : 26000;
   const MAX_GEMINI_ATTEMPTS = 3;
 
   // Dynamically sort model pool:

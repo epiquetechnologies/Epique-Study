@@ -1,4 +1,4 @@
-import { isNativeAndroid } from './api';
+import { apiUrl, isNativeAndroid, isNativeDesktop, isNativeStandaloneApp } from './api';
 import {
   ALLOWED_IMAGE_MIMES,
   UNSAFE_QUERY_RE,
@@ -52,7 +52,21 @@ function ensureNativeHandlersRegistered() {
   }
 }
 
-function invokeNativeGemini(model: string, bodyJson: string, timeoutMs = 22000): Promise<string> {
+async function invokeNativeGemini(model: string, bodyJson: string, timeoutMs = 22000): Promise<string> {
+  if (isNativeDesktop() && typeof window?.EpiqueAndroid?.callGemini !== 'function') {
+    const resp = await fetch(apiUrl('/api/desktop/gemini'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, bodyJson }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await resp.text();
+    if (!resp.ok) {
+      throw new Error(text || `HTTP ${resp.status}`);
+    }
+    return text;
+  }
+
   ensureNativeHandlersRegistered();
   if (typeof window === 'undefined' || typeof window.EpiqueAndroid?.callGemini !== 'function') {
     return Promise.reject(new Error('Native Gemini bridge unavailable.'));
@@ -75,7 +89,17 @@ function invokeNativeGemini(model: string, bodyJson: string, timeoutMs = 22000):
   });
 }
 
-function invokeNativeFetchJson(url: string, timeoutMs = 9000): Promise<unknown> {
+async function invokeNativeFetchJson(url: string, timeoutMs = 9000): Promise<unknown> {
+  if (isNativeDesktop() && typeof window?.EpiqueAndroid?.fetchExternalJson !== 'function') {
+    const resp = await fetch(apiUrl(`/api/desktop/external?url=${encodeURIComponent(url)}`), {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    return resp.json();
+  }
+
   ensureNativeHandlersRegistered();
   if (typeof window === 'undefined' || typeof window.EpiqueAndroid?.fetchExternalJson !== 'function') {
     return Promise.reject(new Error('Native external fetch bridge unavailable.'));
@@ -103,12 +127,16 @@ export function getNativeCapabilities(): {
   hasSecondaryGemini: boolean;
   hasAndroidTts: boolean;
 } {
-  if (!isNativeAndroid() || typeof window === 'undefined') {
+  if (!isNativeStandaloneApp() || typeof window === 'undefined') {
     return { isNative: false, hasGemini: false, hasSecondaryGemini: false, hasAndroidTts: false };
   }
   try {
     if (typeof window.EpiqueAndroid?.getNativeCapabilitiesJson === 'function') {
       const raw = window.EpiqueAndroid.getNativeCapabilitiesJson();
+      return JSON.parse(raw);
+    }
+    if (typeof window.EpiqueDesktop?.getCapabilitiesJson === 'function') {
+      const raw = window.EpiqueDesktop.getCapabilitiesJson();
       return JSON.parse(raw);
     }
   } catch {
@@ -340,7 +368,7 @@ export async function nativeTutorRequest(
 
   for (const model of modelsToTry) {
     try {
-      const respStr = await invokeNativeGemini(model, requestBody, 22000);
+      const respStr = await invokeNativeGemini(model, requestBody, 28000);
       const respJson = JSON.parse(respStr) as {
         candidates?: Array<{
           content?: { parts?: Array<{ text?: string }> };

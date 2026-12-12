@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, Download, KeyRound, Mail, MessageCircle, Monitor, Moon, ShieldCheck, Smartphone, Sun, Volume2, X } from 'lucide-react';
 import type { AiReliabilityMode, AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
-import { apiUrl, isNativeAndroid } from '../utils/api';
+import { apiUrl, isNativeStandaloneApp } from '../utils/api';
 import {
   getNativeAiStatusPayload,
   nativeSpeakWithAndroidTts,
@@ -96,7 +96,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNotifPermission(Notification.permission);
     }
 
-    if (isNativeAndroid()) {
+    if (isNativeStandaloneApp()) {
       setHasElevenLabs(false);
       setAiStatus(getNativeAiStatusPayload());
       setApkInfo(null);
@@ -204,7 +204,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTestingVoice(true);
     const sample = 'Welcome to Epique Study. Let us explore this concept clearly step by step.';
     try {
-      if (isNativeAndroid()) {
+      if (isNativeStandaloneApp()) {
         nativeStopAndroidTts();
         if (settings.ttsProvider !== 'browser') {
           const nativeAudio = await nativeTtsRequest(sample, settings.ttsVoice);

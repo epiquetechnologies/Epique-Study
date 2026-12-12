@@ -2,10 +2,11 @@
 
 1 ICON "windows/icon.ico"
 100 RCDATA "windows/dist.zip"
+101 RCDATA "windows/webview2/WebView2Loader.dll"
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,0,1,0
-PRODUCTVERSION 1,0,1,0
+FILEVERSION 1,0,2,0
+PRODUCTVERSION 1,0,2,0
 FILEFLAGSMASK 0x3fL
 #ifdef _DEBUG
 FILEFLAGS 0x1L
@@ -22,12 +23,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Epique Technologies"
             VALUE "FileDescription", "Epique Study Studio Desktop"
-            VALUE "FileVersion", "1.0.1.0"
+            VALUE "FileVersion", "1.0.2.0"
             VALUE "InternalName", "EpiqueStudyStudio"
             VALUE "LegalCopyright", "Copyright (C) 2026 Epique Technologies"
             VALUE "OriginalFilename", "Epique-Study-Studio.exe"
             VALUE "ProductName", "Epique Study Studio"
-            VALUE "ProductVersion", "1.0.1.0"
+            VALUE "ProductVersion", "1.0.2.0"
         END
     END
     BLOCK "VarFileInfo"

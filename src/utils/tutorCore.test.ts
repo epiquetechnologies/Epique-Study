@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildEducationalImageSearchUrls,
   buildTutorSystemInstruction,
+  detectTestRequest,
   extractJsonText,
   finalizeTutorPayload,
   generateEmergencyAutoRescue,
@@ -36,8 +37,27 @@ describe('tutorCore pure functions', () => {
     assert.equal(parsed.replyMarkdown, 'Step 1: factorize.');
   });
 
-  it('disables diagram when boardUsageRatio=0 and prompt has no explicit draw request', () => {
-    const finalized = finalizeTutorPayload(
+  it('detects customizable test requests defaulting to 10 questions', () => {
+    assert.deepEqual(detectTestRequest('Explain photosynthesis in detail'), {
+      isTestRequest: false,
+      requestedCount: 10,
+    });
+    assert.deepEqual(detectTestRequest('Create a physics test on mechanics'), {
+      isTestRequest: true,
+      requestedCount: 10,
+    });
+    assert.deepEqual(detectTestRequest('Make me a 15-question chemistry quiz'), {
+      isTestRequest: true,
+      requestedCount: 15,
+    });
+    assert.deepEqual(detectTestRequest('Give me five questions on calculus'), {
+      isTestRequest: true,
+      requestedCount: 5,
+    });
+  });
+
+  it('disables diagram when boardUsageRatio=0 and drops lazy unrequested boxy flowcharts', () => {
+    const finalizedOff = finalizeTutorPayload(
       {
         sessionTitle: 'Demand Elasticity',
         detectedSubject: 'Economics',
@@ -48,15 +68,7 @@ describe('tutorCore pure functions', () => {
           subject: 'Economics',
           steps: [{ kind: 'line', x1: 50, y1: 50, x2: 100, y2: 100 }],
         },
-        widgets: [
-          {
-            kind: 'multiple_choice',
-            question: 'What is PED?',
-            options: ['A', 'B'],
-            correctIndex: 0,
-            accent: 'rose',
-          },
-        ],
+        widgets: [],
       },
       {
         prompt: 'Explain price elasticity of demand',
@@ -65,17 +77,56 @@ describe('tutorCore pure functions', () => {
       },
     );
 
-    assert.equal(finalized.payload.shouldDrawDiagram, false);
-    assert.equal(finalized.payload.diagram, undefined);
-    assert.equal(finalized.matchedSubject, 'Economics');
-    assert.equal(Array.isArray(finalized.payload.widgets), true);
+    assert.equal(finalizedOff.payload.shouldDrawDiagram, false);
+    assert.equal(finalizedOff.payload.diagram, undefined);
+    assert.equal(finalizedOff.matchedSubject, 'Economics');
+
+    const finalizedBoxy = finalizeTutorPayload(
+      {
+        sessionTitle: 'Essay Writing',
+        detectedSubject: 'English',
+        replyMarkdown: 'A clear argumentative essay needs thesis, evidence, and rebuttal.',
+        shouldDrawDiagram: true,
+        diagram: {
+          title: 'Boxes',
+          subject: 'English',
+          steps: [
+            { kind: 'rect', x1: 100, y1: 100, w: 120, h: 60, label: 'Intro' },
+            { kind: 'arrow', x1: 220, y1: 130, x2: 300, y2: 130 },
+            { kind: 'rect', x1: 300, y1: 100, w: 120, h: 60, label: 'Body' },
+            { kind: 'arrow', x1: 420, y1: 130, x2: 500, y2: 130 },
+            { kind: 'rect', x1: 500, y1: 100, w: 120, h: 60, label: 'End' },
+          ],
+        },
+        widgets: [],
+      },
+      {
+        prompt: 'Explain how to write an argumentative essay',
+        resolvedSubject: 'English',
+        resolvedBoardRatio: 35,
+      },
+    );
+    assert.equal(finalizedBoxy.payload.shouldDrawDiagram, false);
+    assert.equal(finalizedBoxy.payload.diagram, undefined);
   });
 
-  it('builds emergency auto-rescue syllabus response when servers spike', () => {
-    const rescue = generateEmergencyAutoRescue('Explain photosynthesis', 'Biology');
-    assert.equal(rescue.detectedSubject, 'Biology');
-    assert.equal(rescue.isAutoRescued, true);
-    assert.match(String(rescue.replyMarkdown), /High-Demand Auto-Rescue Active/);
+  it('builds emergency auto-rescue without forced widgets on explanations and with requested N-Q quiz_test on tests', () => {
+    const rescueExplain = generateEmergencyAutoRescue('Explain photosynthesis', 'Biology');
+    assert.equal(rescueExplain.detectedSubject, 'Biology');
+    assert.equal(rescueExplain.isAutoRescued, true);
+    assert.match(String(rescueExplain.replyMarkdown), /High-Demand Auto-Rescue Active/);
+    assert.deepEqual(rescueExplain.widgets, []);
+
+    const rescueTest10 = generateEmergencyAutoRescue('Create a physics test', 'Physics');
+    const widgets10 = rescueTest10.widgets as Array<{ kind: string; questions: unknown[] }>;
+    assert.equal(widgets10.length, 1);
+    assert.equal(widgets10[0].kind, 'quiz_test');
+    assert.equal(widgets10[0].questions.length, 10);
+
+    const rescueTest5 = generateEmergencyAutoRescue('Create a 5-question quiz on quadratics', 'Mathematics');
+    const widgets5 = rescueTest5.widgets as Array<{ kind: string; questions: unknown[] }>;
+    assert.equal(widgets5.length, 1);
+    assert.equal(widgets5[0].questions.length, 5);
   });
 
   it('builds Wikimedia URLs safely from queries', () => {

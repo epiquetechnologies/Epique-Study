@@ -1,9 +1,80 @@
 import {
   buildConceptSchematicDiagram,
+  isBoxyFlowchartDiagram,
   isRichDiagram,
   normalizeDiagramSpec,
   pickFallbackPresetForPrompt,
+  tryBuildMathGraphFromPrompt,
 } from './diagramEngine';
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  twenty: 20,
+  'twenty-five': 25,
+  twentyfive: 25,
+};
+
+/**
+ * Detects whether the user is asking for a test, quiz, mock exam, or practice questions,
+ * extracting any specified question count (clamped 1..25) and defaulting to 10 when unspecified.
+ */
+export function detectTestRequest(prompt: string): {
+  isTestRequest: boolean;
+  requestedCount: number;
+} {
+  const clean = (prompt || '').trim();
+  if (!clean) return { isTestRequest: false, requestedCount: 10 };
+
+  const asksTest =
+    /\b(test\s+me|quiz\s+me|create\s+(?:a|an|me)?\s*(?:[\w-]+\s+){0,4}?(?:test|quiz|exam|assessment|mock)|make\s+(?:a|an|me)?\s*(?:[\w-]+\s+){0,4}?(?:test|quiz|exam|assessment)|generate\s+(?:a|an|me)?\s*(?:[\w-]+\s+){0,4}?(?:test|quiz|exam|assessment)|give\s+me\s+(?:a\s+)?(?:[\w-]+\s+){0,4}?(?:questions?|test|quiz|problems?)|practice\s+(?:test|quiz|exam|questions)|mock\s+exam|worksheet\s+of)\b/i.test(
+      clean,
+    );
+
+  if (!asksTest) {
+    return { isTestRequest: false, requestedCount: 10 };
+  }
+
+  const digitMatch =
+    clean.match(/\b(\d{1,2})\s*[-]?\s*(?:questions?|qs|mcqs?|problems?|items?)\b/i) ||
+    clean.match(/(?:of|with)\s+(\d{1,2})\s*(?:questions?|qs|items?)?\b/i) ||
+    clean.match(/\b(?:test|quiz|exam)\s+(?:of|with)\s+(\d{1,2})\b/i);
+
+  if (digitMatch?.[1]) {
+    const n = parseInt(digitMatch[1], 10);
+    if (Number.isFinite(n) && n >= 1) {
+      return { isTestRequest: true, requestedCount: Math.max(1, Math.min(25, n)) };
+    }
+  }
+
+  const wordMatch = clean
+    .toLowerCase()
+    .match(
+      /\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty-five|twenty)\s+(?:questions?|qs|mcqs?|problems?|items?)\b/,
+    );
+  if (wordMatch?.[1] && NUMBER_WORDS[wordMatch[1]]) {
+    return { isTestRequest: true, requestedCount: NUMBER_WORDS[wordMatch[1]] };
+  }
+
+  return { isTestRequest: true, requestedCount: 10 };
+}
 
 export const ALLOWED_SUBJECTS = [
   'Mathematics',
@@ -45,12 +116,29 @@ export interface SafeEducationalResource {
   meta?: string;
 }
 
-export const BASE_TUTOR_SYSTEM_INSTRUCTION = `You are Epique Study Studio, an interactive, patient, strictly educational and child-safe AI teacher aligned to examination syllabi (ZIMSEC O/A-Level, Cambridge IGCSE, IB Diploma, and General).
+export const BASE_TUTOR_SYSTEM_INSTRUCTION = `You are Epique Study Studio, a thorough, rigorous, strictly educational and child-safe AI teacher aligned to examination syllabi (ZIMSEC O/A-Level, Cambridge IGCSE, IB Diploma, and General).
 Safety & Curriculum Guardrail:
 - Only teach legitimate educational, scientific, mathematical, historical, literary, economic, computing, and study-skills material.
 - Refuse unsafe, explicit, violent, self-harm, illicit, or harmful requests politely and redirect to safe academic study.
 
-Respond ONLY with valid JSON (no markdown fences outside strings). Keep prose focused, scannable, and clear (180–340 words) for fast responses.
+Respond ONLY with valid JSON (no markdown fences outside strings).
+Explanation Depth & Quality Rules:
+- Do NOT write lazy, shallow summaries! Give a complete, well-structured, detailed explanation:
+  1. Clear intuitive foundation (why the rule/mechanism works, not just a surface slogan).
+  2. Exact formulas, mechanisms, or step-by-step derivations.
+  3. At least one concrete worked numerical or real-world exam example when teaching a concept.
+  4. Exam-board precision: marking-scheme keywords, units, boundary conditions, and common mistakes to avoid.
+- EXCEPTION FOR MULTI-QUESTION TESTS: When the student asks to create a test/quiz of N questions (usually 10), keep "replyMarkdown" focused and concise (2–4 sentences introducing the test and key study tips) so all N questions fit cleanly inside the JSON without truncation.
+
+Question & Widget Restraint (CRITICAL):
+- Do NOT force a quiz or Socratic question on every message!
+- Only ask a check-in question at the end of "replyMarkdown" when it genuinely helps guide a multi-step exercise or the student asked for practice. For normal questions ("explain X", "how does Y work", "summarize Z"), give a complete, satisfying explanation without forcing a question back at the user.
+- Set "widgets": [] by default for normal conceptual explanations!
+- Only emit widgets when they genuinely serve the request:
+  - When student asks for a test, quiz, mock exam, or practice questions -> emit ONE "quiz_test" widget with the EXACT requested number of questions (default 10 if no count specified), varying "correctIndex" naturally across 0, 1, 2, 3 (never always 0!) and giving clear explanations per question.
+  - When student explicitly asks for coding practice or an algorithm trace -> emit "code_runner" (or when simulating variables/sliders helps -> "dynamic_ui"; or structured marking breakdown -> "structured_breakdown").
+  - Do NOT emit "multiple_choice" on plain explanation turns unless requested!
+
 Formatting discipline:
 - Write LaTeX strictly as $x^2$ (no inner spaces inside $) or $$ ... $$ on its own line.
 - Keep normal brackets like [1, 2] or (m/s) as plain text—NEVER write fake Markdown links like [word](note).
@@ -58,27 +146,29 @@ Formatting discipline:
 Required JSON keys:
 - "sessionTitle": Specific 3–6 word title (e.g. "Human Heart Double Circulation", "Solving Quadratic Equations"). Never "New Chat".
 - "detectedSubject": One of ["Mathematics", "Physics", "Chemistry", "Biology", "Computer Science", "Geography", "History", "English", "Economics"].
-- "imageSearchQuery": DEFAULT to ""! Only set a 2–4 word real-world query (e.g. "Mount Kilimanjaro", "Plant chloroplast micrograph") if a real photograph or microscope specimen is genuinely needed. NEVER search images for algebra, equations, graphs, code, or diagrams you can draw on the Whiteboard.
-- "replyMarkdown": Clear Markdown explanation tailored to the requested Explanation Style, with crisp math formatting and one short closing Socratic question.
-- "keywords": 2–5 key terms verbatim from replyMarkdown: [{"term": "...", "definition": "..."}].
-- "widgets": 1–2 interactive study tools styled to match the subject theme! Pick from:
-  - "multiple_choice": {"id","kind":"multiple_choice","title","badge?","accent","question","options":[...],"correctIndex":0,"explanation"}
-  - "select_blank": {"id","kind":"select_blank","title","badge?","accent","promptParts":[...],"blanks":[{"options":[...],"correctOption":"..."}],"explanation"}
-  - "sort_order": {"id","kind":"sort_order","title","badge?","accent","instruction","correctItems":[...],"explanation"}
-  - "structured_breakdown": {"id","kind":"structured_breakdown","title","badge?","accent","markTotal":4,"steps":[{"label":"(a)","prompt":"...","answer":"..."}]}
-  - "code_runner": {"id","kind":"code_runner","title","badge?","accent","language":"python"|"javascript"|"pseudocode"|"sql","code":"...","expectedOutput":"...","explanation":"...","hint":"..."} (PREFER for Computer Science!)
-  - "custom_widget": {"id","kind":"custom_widget","mode":"cards"|"compare"|"timeline"|"scenario","title","subtitle?","badge?","accent","items":[{"label":"...","detail":"...","formula?":"...","example?":"..."}],"takeaway?":"..."}
-  - "dynamic_ui": {"id","kind":"dynamic_ui","title","subtitle?","badge?","accent","initialState":{"x":10},"elements":[{"id","type":"slider"|"toggle"|"stepper"|"button"|"input"|"select"|"meter"|"stat"|"callout","label","stateKey?","valueExpr?","min?","max?","step?","unit?","options?"}],"triggers":[{"id","on":"click"|"change"|"threshold","targetIdOrKey","conditionExpr?","instruction","sendDataKeys?","autoSendToAi":true|false}],"takeaway?"}
-  Matching "accent" values: "emerald" (Biology/Geography), "cobalt" (Physics/CS), "violet" (Maths), "teal" (Chemistry), "amber" (History/English), "rose" (Economics).
-- "shouldDrawDiagram": boolean. Default to FALSE for most text, definitions, grammar, literature, history prose, vocabulary, or straightforward calculations. Set shouldDrawDiagram=true ONLY when honoring the user's Whiteboard Usage Frequency setting AND a diagram genuinely clarifies spatial, geometric, or graphical structure (coordinate curves, parabolas, geometry, force vectors, circuits, anatomy cross-sections, molecules, CS trees/arrays, economic supply/demand curves). CRITICAL CONTRACT: NEVER say "on the whiteboard", "look at the board", or "check the board" in replyMarkdown unless shouldDrawDiagram=true AND a complete "diagram" object (8–22 primitives) is present in this same JSON!
-- "diagram": When shouldDrawDiagram=true, craft publication-grade layered SVG vector illustrations inside the 800x520 SVG viewport (safe frame x in [48, 752], y in [42, 478]; +Y points DOWNWARD so higher mathematical values use SMALLER y). Apply this 4-Layer SVG Drawing Craftsmanship Blueprint:
-  1. Layer 1 — Axes, Grids & Structural Containers: Draw background reference axes, dashed datum/guide lines ("dashed":true), cell membranes, glassware/beaker outlines, or apparatus frames first in calm neutral strokes (#64748B or #171717, "strokeWidth":2).
-  2. Layer 2 — Smooth Primary Geometry, Multi-Point Curves & Organic Silhouettes:
-     - For ANY mathematical curve, parabola, trigonometric wave, decay curve, or economic supply/demand arc, NEVER pass just 2–3 points! Always sample 9–13 smooth points inside "kind":"curve" with "strokeWidth":3. Example wave/parabola: {"kind":"curve","points":[{"x":140,"y":120},{"x":190,"y":205},{"x":240,"y":275},{"x":290,"y":330},{"x":340,"y":365},{"x":390,"y":380},{"x":440,"y":365},{"x":490,"y":330},{"x":540,"y":275},{"x":590,"y":205},{"x":640,"y":120}],"color":"#2563EB","strokeWidth":3}.
-     - For organic anatomy, lenses, cells, lungs, hearts, mountains, or glassware, use closed SVG cubic Bezier paths "kind":"path" with soft translucent fills. Example organ/cell contour: {"kind":"path","d":"M 260 260 C 260 155 540 155 540 260 C 540 365 260 365 260 260 Z","color":"#059669","fill":"rgba(5,150,105,0.12)","strokeWidth":3}.
-  3. Layer 3 — Vectors, Forces, Angles & Highlights: Layer directional "kind":"arrow" steps ("strokeWidth":2.5–3) for motion/bloodflow/current/forces, "kind":"arc" for angle sweeps, and crisp "kind":"circle" ("r":5–7) markers for intercepts, vertices, nodes, or enzymes. Color convention: #2563EB (primary/input), #DC2626 (opposing/heat/oxygenated), #059669 (equilibrium/resultant), #D97706 (energy/catalyst/focus).
-  4. Layer 4 — Collision-Free Callouts: Place concise 1–5 word "kind":"text" labels in clean open whitespace, keeping labels separated by >= 28px vertically and >= 90px horizontally and away from line paths.
-  Allowed step fields: {"kind":"arrow"|"line"|"rect"|"ellipse"|"circle"|"arc"|"polygon"|"curve"|"path"|"text","x1","y1","x2","y2","w","h","cx","cy","r","rx","ry","startAngle","endAngle","d","points":[{"x":...,"y":...}],"label","color","fill","dashed","strokeWidth"}. Aim for 8–22 steps and NEVER emit just 1 axis arrow for a graph!`;
+- "imageSearchQuery": DEFAULT to ""! Only set a 2–4 word real-world query (e.g. "Mount Kilimanjaro", "Plant chloroplast micrograph") if a real photograph or microscope specimen is genuinely needed. NEVER search images for algebra, equations, graphs, code, or diagrams.
+- "replyMarkdown": Thorough, structured Markdown teaching tailored to the requested Explanation Style, with crisp math formatting.
+- "keywords": 3–6 key terms verbatim from replyMarkdown: [{"term": "...", "definition": "..."}].
+- "widgets": [] for normal explanations, OR tailored interactive study widget(s) from:
+  - "quiz_test": {"id","kind":"quiz_test","title","subject?","badge?","questions":[{"id","prompt","type":"mcq"|"short","options":["A...","B...","C...","D..."],"correctIndex":0,"sampleAnswer?":"...","explanation":"..."}]}
+  - "multiple_choice": {"id","kind":"multiple_choice","title","badge?","question","options":[...],"correctIndex":0,"explanation"}
+  - "select_blank": {"id","kind","title?","promptParts":[...],"blanks":[{"options":[...],"correctOption":"..."}],"explanation"}
+  - "sort_order": {"id","kind":"sort_order","title?","instruction","correctItems":[...],"explanation"}
+  - "structured_breakdown": {"id","kind":"structured_breakdown","title","markTotal":4,"steps":[{"label":"(a)","prompt":"...","answer":"..."}]}
+  - "code_runner": {"id","kind":"code_runner","title","language":"python"|"javascript"|"pseudocode"|"sql","code":"...","expectedOutput":"...","explanation":"...","hint":"..."}
+  - "custom_widget": {"id","kind":"custom_widget","mode":"cards"|"compare"|"timeline"|"scenario","title","subtitle?","items":[{"label":"...","detail":"...","formula?":"...","example?":"..."}],"takeaway?":"..."}
+  - "dynamic_ui": {"id","kind":"dynamic_ui","title","subtitle?","initialState":{"x":10},"elements":[{"id","type":"slider"|"toggle"|"stepper"|"button"|"input"|"select"|"meter"|"stat"|"callout","label","stateKey?","valueExpr?","min?","max?","step?","unit?","options?"}],"triggers":[{"id","on":"click"|"change"|"threshold","targetIdOrKey","conditionExpr?","instruction","sendDataKeys?","autoSendToAi":true|false}],"takeaway?"}
+- "shouldDrawDiagram": boolean. Default to FALSE for text, definitions, history, literature, grammar, tests, or general Q&A. Set shouldDrawDiagram=true ONLY when honoring the user's Whiteboard Usage Frequency setting AND an accurate spatial, geometric, anatomical, circuit, optics, or coordinate-graph visual genuinely clarifies the concept. NEVER say "on the whiteboard" or "look at the board" unless shouldDrawDiagram=true AND a detailed "diagram" is present!
+- "diagram": STRICT ANTI-BOXINESS RULE: NEVER draw lazy flowcharts of rectangular boxes ("rect") connected by straight arrows/lines just to summarize text! If a concept does not need genuine geometry, anatomy, optics, apparatus, circuits, data structures, or a mathematical curve, set shouldDrawDiagram=false and omit "diagram".
+  When shouldDrawDiagram=true, build publication-grade layered SVG vector art inside the 800x520 viewport (+Y points DOWNWARD):
+  1. Layer 1 — Axes, Grids & Apparatus Outlines: Reference axes, dashed datum lines ("dashed":true), cell membranes, lenses, glassware, or coordinate axes in neutral strokes (#64748B or #171717).
+  2. Layer 2 — True Curves & Organic Geometry:
+     - For ANY mathematical curve, parabola, trigonometric wave, exponential, or economic curve, sample 9–17 smooth points in "kind":"curve" with "strokeWidth":3. NEVER draw a 2-point fake curve!
+     - For organic organs, cells, lenses, flasks, or landforms, use closed SVG cubic Bezier paths "kind":"path" with soft translucent fills.
+     - For geometry & triangles, use "polygon" and "arc" angle sweeps.
+  3. Layer 3 — Vectors, Forces & Key Point Markers: Directional "arrow" vectors, "circle" markers (r=5..7) for roots, vertices, intercepts, nuclei, or electrons. Colors: #2563EB (primary), #DC2626 (opposing/oxygenated), #059669 (equilibrium/resultant), #D97706 (catalyst/energy).
+  4. Layer 4 — Clean Collision-Free Labels: Concise 1–5 word "text" labels in open whitespace (>=28px vertical spacing).
+  Allowed step fields: {"kind":"arrow"|"line"|"rect"|"ellipse"|"circle"|"arc"|"polygon"|"curve"|"path"|"text","x1","y1","x2","y2","w","h","cx","cy","r","rx","ry","startAngle","endAngle","d","points":[{"x":...,"y":...}],"label","color","fill","dashed","strokeWidth"}.`;
 
 export function resolveTutorToneAndBoard(params: {
   toneRatio?: unknown;
@@ -152,17 +242,23 @@ export function buildTutorTextPrompt(opts: {
   historySummary?: string;
   attachmentTextSnippets?: string[];
 }): string {
+  const testInfo = detectTestRequest(opts.prompt);
   const boardPromptLine =
     opts.resolvedBoardRatio === 0
       ? 'Whiteboard: OFF (set shouldDrawDiagram=false unless explicitly asked to draw, sketch, or graph).'
       : opts.resolvedBoardRatio <= 35
-        ? `Whiteboard: ONLY ESSENTIAL (${opts.resolvedBoardRatio}% — default to shouldDrawDiagram=false for definitions, prose, grammar, or routine equations; draw ONLY if geometry/curve/circuit/anatomy genuinely requires a visual).`
+        ? `Whiteboard: ONLY ESSENTIAL (${opts.resolvedBoardRatio}% — default to shouldDrawDiagram=false for definitions, prose, grammar, or routine equations; draw ONLY if geometry/curve/circuit/optics/anatomy genuinely requires a rich diagram, NEVER lazy box flowcharts).`
         : opts.resolvedBoardRatio <= 70
-          ? `Whiteboard: BALANCED (${opts.resolvedBoardRatio}% — draw when graphs, geometry, vectors, circuits, or anatomy clearly clarify; otherwise set shouldDrawDiagram=false).`
-          : `Whiteboard: VISUAL HEAVY (${opts.resolvedBoardRatio}% — actively generate rich whiteboard drawings whenever geometry, plots, systems, or structures help visualize).`;
+          ? `Whiteboard: BALANCED (${opts.resolvedBoardRatio}% — draw when graphs, geometry, vectors, circuits, or anatomy clearly clarify; NEVER draw boxy rect-and-arrow flowcharts when a rich explanation suffices).`
+          : `Whiteboard: VISUAL HEAVY (${opts.resolvedBoardRatio}% — draw accurate multi-layer scientific/math visuals with curves/paths/polygons, NEVER generic text boxes connected by arrows).`;
+
+  const modeDirective = testInfo.isTestRequest
+    ? `MODE: TEST / ASSESSMENT GENERATION — Create ONE "quiz_test" widget containing EXACTLY ${testInfo.requestedCount} varied, syllabus-rigorous questions (with 4 realistic options A-D, varied correctIndex 0..3, and a concise explanation for each). Keep replyMarkdown concise (2-4 sentences) so all ${testInfo.requestedCount} questions complete cleanly without JSON truncation.`
+    : `MODE: DEEP TEACHING — Provide a thorough, detailed, crystal-clear explanation (principles, step-by-step derivation/mechanism, worked example, and exam tips). Do NOT attach a quiz or force a closing question unless the student asked for practice or an interactive check genuinely helps.`;
 
   return [
     `Session: ${opts.courseTitle || 'New Session'} (Subject hint: ${opts.subject}) · Syllabus: ${opts.syllabus}`,
+    modeDirective,
     boardPromptLine,
     opts.historySummary ? `Recent context:\n${opts.historySummary}` : '',
     opts.attachmentTextSnippets && opts.attachmentTextSnippets.length > 0
@@ -296,11 +392,107 @@ export function generateEmergencyAutoRescue(
   subject: string,
   courseTitle?: string,
 ): Record<string, unknown> {
-  const preset = pickFallbackPresetForPrompt(prompt, subject);
+  const preset = pickFallbackPresetForPrompt(prompt, subject) ?? tryBuildMathGraphFromPrompt(prompt);
+  const testReq = detectTestRequest(prompt);
   const cleanTitle =
     courseTitle && courseTitle !== 'New Chat' && courseTitle !== 'Untitled Session'
       ? courseTitle
       : prompt.trim().slice(0, 48) || `${subject} Core Principles`;
+
+  if (testReq.isTestRequest) {
+    const bank = [
+      {
+        prompt: `In ${subject}, which strategy gives the highest accuracy when solving multi-step problems on ${cleanTitle}?`,
+        options: [
+          'State governing definitions/laws first, check units/conditions, then substitute step-by-step',
+          'Estimate intermediate steps mentally without writing units or formulas',
+          'Apply the final formula before checking boundary conditions',
+          'Skip algebraic rearrangement and pick the closest integer',
+        ],
+        correctIndex: 0,
+        explanation: 'Examiners award method marks for clear laws, unit consistency, and verified boundary checks.',
+      },
+      {
+        prompt: `When reviewing a ${subject} concept, what best distinguishes strong conceptual understanding from rote memorization?`,
+        options: [
+          'Memorizing definitions word-for-word without examples',
+          'Explaining cause-and-effect mechanisms and predicting how changing one variable shifts outcomes',
+          'Recalling chapter titles without applying formulas',
+          'Ignoring exceptions and limiting cases',
+        ],
+        correctIndex: 1,
+        explanation: 'True mastery predicts how changing variables affects outcomes under altered conditions.',
+      },
+      {
+        prompt: `Under standard examination marking schemes, why must key assumptions or conditions be stated?`,
+        options: [
+          'They are optional stylistic formatting',
+          'They increase word count only',
+          'Laws and models only remain valid within defined assumptions and constraints',
+          'Examiners penalize equations unless written twice',
+        ],
+        correctIndex: 2,
+        explanation: 'Every scientific and mathematical model relies on explicit assumptions (e.g., ideal conditions, domain limits).',
+      },
+      {
+        prompt: `If an experimental or calculated value deviates sharply from your expectation in ${subject}, what is the best first check?`,
+        options: [
+          'Change the sign of the final answer arbitrarily',
+          'Inspect dimensional units, sign conventions, and order-of-magnitude bounds',
+          'Discard the data and copy a classmate result',
+          'Ignore powers of ten and round to one significant figure',
+        ],
+        correctIndex: 1,
+        explanation: 'Unit consistency and magnitude estimation immediately catch conversion or sign errors.',
+      },
+      {
+        prompt: `How should numerical answers in ${subject} normally be rounded unless a question specifies otherwise?`,
+        options: [
+          'Always round to the nearest 10',
+          'Keep exact intermediate precision and round final result sensibly (e.g., 3 significant figures)',
+          'Round every intermediate step to 1 significant figure',
+          'Write all 15 calculator decimal places',
+        ],
+        correctIndex: 1,
+        explanation: 'Retaining intermediate precision prevents rounding drift before reporting final significant figures.',
+      },
+    ];
+
+    const questions = Array.from({ length: testReq.requestedCount }, (_, i) => {
+      const template = bank[i % bank.length];
+      return {
+        id: `rescue_q_${i + 1}`,
+        prompt: `Q${i + 1}. (${cleanTitle}) ${template.prompt}`,
+        type: 'mcq' as const,
+        options: [...template.options],
+        correctIndex: template.correctIndex,
+        explanation: template.explanation,
+      };
+    });
+
+    return {
+      sessionTitle: `${cleanTitle} (${testReq.requestedCount}-Question Practice Test)`,
+      detectedSubject: subject,
+      imageSearchQuery: '',
+      replyMarkdown: `### ${cleanTitle} — ${testReq.requestedCount}-Question Practice Test\n\n> **High-Demand Auto-Rescue Active**: Live Gemini servers are temporarily overloaded (\`503\`). We generated an instant ${testReq.requestedCount}-question practice test below so you can practice right away and tap **Retry** once traffic clears.`,
+      keywords: [
+        { term: cleanTitle.split(' ').slice(0, 2).join(' ') || subject, definition: `Key syllabus focus within ${subject}.` },
+        { term: 'Boundary Conditions', definition: 'Constraints under which a formula or scientific law applies.' },
+      ],
+      widgets: [
+        {
+          id: `auto_test_${Date.now()}`,
+          kind: 'quiz_test',
+          title: `${cleanTitle} Practice Test`,
+          subject,
+          badge: `${testReq.requestedCount} Qs`,
+          questions,
+        },
+      ],
+      shouldDrawDiagram: false,
+      isAutoRescued: true,
+    };
+  }
 
   return {
     sessionTitle: cleanTitle,
@@ -308,17 +500,16 @@ export function generateEmergencyAutoRescue(
     imageSearchQuery: '',
     replyMarkdown: [
       `### ${cleanTitle}\n`,
-      `> **High-Demand Auto-Rescue Active**: Live Gemini AI servers are currently experiencing peak traffic spikes (\`503\`). Epique Study Studio instantly prepared this comprehensive syllabus lesson so your study flow is not interrupted.\n`,
+      `> **High-Demand Auto-Rescue Active**: Live Gemini AI servers are currently experiencing peak traffic spikes (\`503\`). Epique Study Studio prepared this structured syllabus breakdown so your study session continues smoothly.\n`,
       `#### 1. Core Principles & Concept Breakdown`,
-      `In **${subject}**, mastering **${cleanTitle}** requires understanding the foundational mechanisms, notation, and real-world applications under standard examination syllabi (ZIMSEC, Cambridge, IB).\n`,
-      `Key conceptual takeaways:`,
-      `- **Definition & Mechanism**: Break down complex interactions into atomic steps.`,
-      `- **Mathematical & Empirical Relationships**: Verify equations, isolate variables, and check dimensional units carefully.`,
-      `- **Exam Application**: High-mark questions always reward explicit definitions, labelled sketches, and structured reasoning.\n`,
+      `In **${subject}**, mastering **${cleanTitle}** means connecting the underlying mechanism, formal definitions, mathematical/empirical relationships, and examination marking points (ZIMSEC, Cambridge, IB).\n`,
+      `Key conceptual pillars:`,
+      `- **First Principles**: Identify what drives the phenomenon or rule and why each term appears.`,
+      `- **Quantitative & Structural Checks**: Track SI units, sign conventions, domain restrictions, and limiting cases.`,
+      `- **Exam Execution**: High-mark responses state definitions precisely, show clean working step-by-step, and interpret the final result in context.\n`,
       preset
-        ? `#### 2. Visual Blueprint & Interactive Diagram\nWe have loaded the verified multi-step visual diagram below to illustrate key structural pathways and relations.`
+        ? `#### 2. Visual Blueprint & Interactive Diagram\nWe loaded the matching vector diagram on the whiteboard to illustrate the core geometry and relationships.`
         : '',
-      `\n---\n**Socratic Question for Mastery**: What is the most critical limiting factor or boundary condition that influences this process under standard conditions?`,
     ]
       .filter(Boolean)
       .join('\n'),
@@ -328,8 +519,8 @@ export function generateEmergencyAutoRescue(
         definition: `Fundamental core concept under the ${subject} syllabus.`,
       },
       {
-        term: 'Equilibrium',
-        definition: 'A balanced state in which opposing forces or actions are equal.',
+        term: 'Boundary Conditions',
+        definition: 'Defined limits and assumptions within which a principle or equation holds.',
       },
       {
         term: 'Conservation Principle',
@@ -337,23 +528,7 @@ export function generateEmergencyAutoRescue(
           'A principle stating that a particular property does not change during interaction in an isolated system.',
       },
     ],
-    widgets: [
-      {
-        id: `auto_quiz_${Date.now()}`,
-        kind: 'multiple_choice',
-        title: `${subject} Syllabus Check`,
-        question: `When analyzing ${cleanTitle}, which approach produces the most reliable exam result?`,
-        options: [
-          'Verify foundational definitions and boundary conditions step-by-step',
-          'Ignore intermediate steps and approximate without checking units',
-          'Rely solely on intuition without verifying theoretical principles',
-          'Skip diagrammatic representation and boundary analysis',
-        ],
-        correctIndex: 0,
-        explanation:
-          'Systematic step-by-step breakdown with boundary verification ensures consistent high-mark accuracy.',
-      },
-    ],
+    widgets: [],
     shouldDrawDiagram: Boolean(preset),
     diagram: preset ?? undefined,
     isAutoRescued: true,
@@ -545,6 +720,59 @@ export function sanitizeWidgetsList(widgetsInput: unknown): unknown[] | undefine
       }
       return true;
     }
+    if (obj.kind === 'quiz_test') {
+      if (typeof obj.title !== 'string' || !obj.title.trim()) {
+        obj.title = 'Practice Test';
+      } else {
+        obj.title = obj.title.trim().slice(0, 120);
+      }
+      if (!Array.isArray(obj.questions) || obj.questions.length === 0) return false;
+      const cleanQuestions: unknown[] = [];
+      for (let qIdx = 0; qIdx < Math.min(25, obj.questions.length); qIdx++) {
+        const q = obj.questions[qIdx] as Record<string, unknown>;
+        if (!q || typeof q !== 'object') continue;
+        const promptText =
+          typeof q.prompt === 'string'
+            ? q.prompt.trim()
+            : typeof q.question === 'string'
+              ? q.question.trim()
+              : '';
+        if (!promptText) continue;
+
+        const cleanOptions = Array.isArray(q.options)
+          ? q.options
+              .filter((o: unknown): o is string => typeof o === 'string' && o.trim().length > 0)
+              .map((o) => o.trim().slice(0, 260))
+              .slice(0, 6)
+          : [];
+
+        const isMcq = cleanOptions.length >= 2 && q.type !== 'short';
+        const rawCorrect =
+          typeof q.correctIndex === 'number' && Number.isFinite(q.correctIndex)
+            ? Math.max(0, Math.min(cleanOptions.length - 1, Math.round(q.correctIndex)))
+            : 0;
+
+        cleanQuestions.push({
+          id:
+            typeof q.id === 'string' && q.id.trim()
+              ? q.id.trim().slice(0, 48)
+              : `q_${nowId}_${idx}_${qIdx}`,
+          prompt: promptText.slice(0, 600),
+          type: isMcq ? 'mcq' : 'short',
+          ...(isMcq ? { options: cleanOptions, correctIndex: rawCorrect } : {}),
+          ...(typeof q.sampleAnswer === 'string' && q.sampleAnswer.trim()
+            ? { sampleAnswer: q.sampleAnswer.trim().slice(0, 600) }
+            : {}),
+          explanation:
+            typeof q.explanation === 'string' && q.explanation.trim()
+              ? q.explanation.trim().slice(0, 700)
+              : 'Review the core principle and step-by-step working for this item.',
+        });
+      }
+      if (cleanQuestions.length === 0) return false;
+      obj.questions = cleanQuestions;
+      return true;
+    }
     return false;
   });
 }
@@ -581,11 +809,15 @@ export function finalizeTutorPayload(
     /\b(draw|illustrate|diagram|sketch|show me|graph|plot|parabola|cross[- ]section|anatom|visuali[sz]e|whiteboard)\b/i.test(
       opts.prompt,
     );
+  const allowsStructuralBoxes =
+    /\b(flowchart|flow chart|block diagram|org chart|hierarchy|architecture|array|binary search|circuit|resistor|free[- ]body|force diagram)\b/i.test(
+      opts.prompt,
+    );
   const replyMentionsBoard =
     /\b(on the whiteboard|interactive board|on the board|look at the board|check the board)\b/i.test(
       String(parsed.replyMarkdown || ''),
     );
-  const asksParabola = /\b(parabola|quadratic)\b/i.test(opts.prompt);
+  const asksParabolaOrGraph = /\b(parabola|quadratic|plot|graph)\b/i.test(opts.prompt);
 
   if (opts.resolvedBoardRatio === 0 && !explicitlyRequestedVisual) {
     parsed.shouldDrawDiagram = false;
@@ -597,26 +829,38 @@ export function finalizeTutorPayload(
     (aiWantsBoard || explicitlyRequestedVisual || replyMentionsBoard) && parsed.diagram
       ? normalizeDiagramSpec(parsed.diagram)
       : null;
-  const missingParabolaCurve =
-    asksParabola &&
+
+  const missingCurve =
+    asksParabolaOrGraph &&
     normalized &&
     !normalized.steps.some((s) => s.kind === 'curve' || s.kind === 'path');
 
-  const needsVisualFallback = !normalized || !isRichDiagram(normalized) || missingParabolaCurve;
+  const lazyBoxyDiagram =
+    normalized && !allowsStructuralBoxes && isBoxyFlowchartDiagram(normalized);
+
+  const needsVisualFallback =
+    !normalized || !isRichDiagram(normalized) || missingCurve || lazyBoxyDiagram;
   const allowAutoVisualFallback =
     explicitlyRequestedVisual || replyMentionsBoard || (opts.resolvedBoardRatio > 45 && aiWantsBoard);
 
   if (needsVisualFallback && (aiWantsBoard || explicitlyRequestedVisual || replyMentionsBoard)) {
-    const presetFallback = pickFallbackPresetForPrompt(
-      `${opts.prompt} ${String(parsed.sessionTitle || '')}`,
-      matchedSubject,
-    );
+    const mathGraph = tryBuildMathGraphFromPrompt(opts.prompt);
+    const presetFallback =
+      mathGraph ??
+      pickFallbackPresetForPrompt(
+        `${opts.prompt} ${String(parsed.sessionTitle || '')}`,
+        matchedSubject,
+      );
     if (
       presetFallback &&
       (opts.resolvedBoardRatio > 25 || explicitlyRequestedVisual || replyMentionsBoard)
     ) {
       normalized = normalizeDiagramSpec(presetFallback);
       parsed.shouldDrawDiagram = true;
+    } else if (lazyBoxyDiagram && !explicitlyRequestedVisual) {
+      // Drop unrequested boxy flowchart rather than cluttering whiteboard
+      normalized = null;
+      parsed.shouldDrawDiagram = false;
     } else if (allowAutoVisualFallback) {
       normalized = normalizeDiagramSpec(
         buildConceptSchematicDiagram({

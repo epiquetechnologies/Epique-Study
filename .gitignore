@@ -19,7 +19,7 @@ apk/
 windows/dist.zip
 windows/*.res.o
 windows/*.exe
-!windows/Epique-Study-Studio.exe
+windows/build_secrets.h
 .gradle/
 android/.gradle/
 android/**/build/

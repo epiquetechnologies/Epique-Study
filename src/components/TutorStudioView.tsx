@@ -2,16 +2,20 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
+  Calculator,
   Check,
   ChevronDown,
   ChevronLeft,
+  ClipboardList,
   Clock,
   ExternalLink,
   FileDown,
+  FilePlus2,
   FileText,
   Globe,
   History,
   Layers,
+  ListChecks,
   Loader2,
   Mic,
   MicOff,
@@ -23,6 +27,7 @@ import {
   Search,
   Send,
   Share2,
+  Shuffle,
   Sparkles,
   Trash2,
   X,
@@ -41,7 +46,8 @@ import type {
 } from '../types/study';
 import { cleanTextForSpeech } from '../utils/analytics';
 import { exportStudyToPdf, shareStudySession } from '../utils/pdfExport';
-import { apiUrl, isNativeAndroid } from '../utils/api';
+import { evaluateSafeExpression, normalizeMathExpression } from '../utils/safeExpr';
+import { apiUrl, isNativeAndroid, isNativeStandaloneApp } from '../utils/api';
 import {
   nativeSearchResources,
   nativeSpeakWithAndroidTts,
@@ -185,6 +191,38 @@ function getContextualSuggestions(course: Course, messages: StudyMessage[]): str
 
 const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 
+const STEM_FORMULAS: Record<string, Array<{ name: string; formula: string; note: string }>> = {
+  Mathematics: [
+    { name: 'Quadratic Formula', formula: '$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$', note: 'Roots of $ax^2 + bx + c = 0$' },
+    { name: 'Sine & Cosine Rules', formula: '$\\frac{a}{\\sin A} = \\frac{b}{\\sin B}$, $c^2 = a^2 + b^2 - 2ab\\cos C$', note: 'General non-right triangles' },
+    { name: 'Power Rule (Derivatives & Integrals)', formula: '$\\frac{d}{dx}x^n = nx^{n-1}$, $\\int x^n\\,dx = \\frac{x^{n+1}}{n+1} + C$', note: 'Valid for $n \\neq -1$' },
+    { name: 'Circle & Sector Geometry', formula: '$A = \\pi r^2$, $\\text{Arc} = r\\theta$, $\\text{Area}_{\\text{sec}} = \\frac{1}{2}r^2\\theta$', note: 'With central angle $\\theta$ in radians' },
+  ],
+  Physics: [
+    { name: 'SUVAT Kinematics', formula: '$v = u + at$, $s = ut + \\frac{1}{2}at^2$, $v^2 = u^2 + 2as$', note: 'Constant linear acceleration' },
+    { name: "Newton's Second Law & Momentum", formula: '$F_{\\text{net}} = ma = \\frac{\\Delta p}{\\Delta t}$, $p = mv$', note: 'Force equals rate of momentum change' },
+    { name: 'Mechanical Energy & Work', formula: '$E_k = \\frac{1}{2}mv^2$, $E_p = mgh$, $W = Fd\\cos\\theta$', note: 'Conservation in isolated systems' },
+    { name: "Ohm's Law & Electrical Power", formula: '$V = IR$, $P = IV = I^2R = \\frac{V^2}{R}$', note: 'DC & resistive circuit analysis' },
+  ],
+  Chemistry: [
+    { name: 'Mole Relations', formula: '$n = \\frac{m}{M_r}$, $n = C \\times V$, $pV = nRT$', note: 'Mass, solution concentration & ideal gas' },
+    { name: 'Percentage Yield', formula: '$\\%\\text{Yield} = \\frac{\\text{Actual Yield}}{\\text{Theoretical Yield}} \\times 100\\%$', note: 'Reaction efficiency metric' },
+    { name: 'Enthalpy Change (Calorimetry)', formula: '$q = mc\\Delta T$, $\\Delta H = -\\frac{q}{n}$', note: 'Specific heat capacity $c \\approx 4.18\\text{ J g}^{-1}\\text{K}^{-1}$' },
+    { name: 'pH & Acid Dissociation', formula: '$\\text{pH} = -\\log_{10}[\\text{H}^+]$, $K_w = [\\text{H}^+][\\text{OH}^-] = 10^{-14}$', note: 'Aqueous solutions at $25^\\circ\\text{C}$' },
+  ],
+  Biology: [
+    { name: 'Magnification Formula', formula: '$\\text{Magnification} = \\frac{\\text{Image Size}}{\\text{Actual Size}}$', note: 'Keep units consistent ($1\\text{ mm} = 1000\\,\\mu\\text{m}$)' },
+    { name: 'Photosynthesis Equation', formula: '$6\\text{CO}_2 + 6\\text{H}_2\\text{O} \\xrightarrow{\\text{light}} \\text{C}_6\\text{H}_{12}\\text{O}_6 + 6\\text{O}_2$', note: 'Occurs inside leaf chloroplasts' },
+    { name: 'Aerobic Respiration', formula: '$\\text{C}_6\\text{H}_{12}\\text{O}_6 + 6\\text{O}_2 \\rightarrow 6\\text{CO}_2 + 6\\text{H}_2\\text{O} + \\text{ATP}$', note: 'Mitochondrial energy release' },
+    { name: 'Hardy-Weinberg Equilibrium', formula: '$p + q = 1$, $p^2 + 2pq + q^2 = 1$', note: 'Population allele & genotype frequencies' },
+  ],
+  Economics: [
+    { name: 'Price Elasticity of Demand', formula: '$\\text{PED} = \\frac{\\%\\Delta Q_d}{\\%\\Delta P}$', note: 'Inelastic if $|\\text{PED}| < 1$, elastic if $> 1$' },
+    { name: 'GDP Expenditure Identity', formula: '$Y = C + I + G + (X - M)$', note: 'Aggregate demand components' },
+    { name: 'Multiplier Effect', formula: '$k = \\frac{1}{1 - \\text{MPC}} = \\frac{1}{\\text{MPW}}$', note: 'Total income expansion from autonomous spending' },
+  ],
+};
+
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -243,6 +281,9 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   const [flashcardsOpen, setFlashcardsOpen] = useState(false);
   const [flashcardIndex, setFlashcardIndex] = useState(0);
   const [flashcardFlipped, setFlashcardFlipped] = useState(false);
+  const [flashcardShuffleOrder, setFlashcardShuffleOrder] = useState<number[] | null>(null);
+  const [masteredTerms, setMasteredTerms] = useState<Record<string, boolean>>({});
+  const [flashcardReviewOnly, setFlashcardReviewOnly] = useState(false);
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null);
   const [activeSubtopicId, setActiveSubtopicId] = useState<string | null>(null);
   const [thinkingLabel, setThinkingLabel] = useState<'Thinking...' | 'Contemplating...'>('Thinking...');
@@ -258,6 +299,24 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
   const [resourceImages, setResourceImages] = useState<ReferenceImage[]>([]);
   const [resourceList, setResourceList] = useState<EducationalResource[]>([]);
   const [resourceError, setResourceError] = useState<string | null>(null);
+
+  // Educational Studio Modals: Practice Test Builder, Scientific Calc/Solver/Formulas, Study Summary, Blank Board trigger
+  const [forceBlankBoardNonce, setForceBlankBoardNonce] = useState(0);
+  const [testBuilderOpen, setTestBuilderOpen] = useState(false);
+  const [testTopic, setTestTopic] = useState('');
+  const [testCount, setTestCount] = useState(10);
+  const [testFormat, setTestFormat] = useState<'Mixed' | 'Multiple Choice' | 'Short Answer'>('Mixed');
+  const [testDifficulty, setTestDifficulty] = useState<'Foundation' | 'Standard' | 'Challenge'>('Standard');
+  const [toolsModalOpen, setToolsModalOpen] = useState(false);
+  const [toolsTab, setToolsTab] = useState<'calculator' | 'formulas'>('calculator');
+  const [calcExpr, setCalcExpr] = useState('sqrt(144) + 2*sin(pi/6)');
+  const [quadA, setQuadA] = useState('1');
+  const [quadB, setQuadB] = useState('-5');
+  const [quadC, setQuadC] = useState('6');
+  const [formulaSubject, setFormulaSubject] = useState<string>(
+    STEM_FORMULAS[course.subject] ? course.subject : 'Mathematics',
+  );
+  const [summaryOpen, setSummaryOpen] = useState(false);
 
   // Study Focus Timer state (25 min Pomodoro toggleable)
   const [timerActive, setTimerActive] = useState(false);
@@ -355,7 +414,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setResourceLoading(true);
     setResourceError(null);
     try {
-      if (isNativeAndroid()) {
+      if (isNativeStandaloneApp()) {
         const nativeRes = await nativeSearchResources(clean);
         setResourceImages(nativeRes.images as unknown as ReferenceImage[]);
         setResourceList(nativeRes.resources as unknown as EducationalResource[]);
@@ -419,10 +478,71 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     prevMsgCountRef.current = messages.length;
   }, [course.id, messages.length, isBusy]);
 
+  const orderedFlashcards = useMemo(() => {
+    const base = flashcardShuffleOrder
+      ? flashcardShuffleOrder.map((idx) => sessionFlashcards[idx]).filter(Boolean)
+      : sessionFlashcards;
+    if (!flashcardReviewOnly) return base;
+    const unmastered = base.filter((c) => !masteredTerms[c.term]);
+    return unmastered.length > 0 ? unmastered : base;
+  }, [sessionFlashcards, flashcardShuffleOrder, flashcardReviewOnly, masteredTerms]);
+
+  const calcResult = useMemo(() => {
+    const norm = normalizeMathExpression(calcExpr);
+    if (!norm) return null;
+    return evaluateSafeExpression(norm, { x: 0 });
+  }, [calcExpr]);
+
+  const quadResult = useMemo(() => {
+    const a = Number(quadA);
+    const b = Number(quadB);
+    const c = Number(quadC);
+    if (!Number.isFinite(a) || !Number.isFinite(b) || !Number.isFinite(c) || Math.abs(a) < 1e-9) {
+      return null;
+    }
+    const disc = b * b - 4 * a * c;
+    const h = -b / (2 * a);
+    const k = a * h * h + b * h + c;
+    if (disc > 1e-9) {
+      const r1 = (-b + Math.sqrt(disc)) / (2 * a);
+      const r2 = (-b - Math.sqrt(disc)) / (2 * a);
+      return {
+        disc,
+        vertex: `(${h.toFixed(3).replace(/\.?0+$/, '')}, ${k.toFixed(3).replace(/\.?0+$/, '')})`,
+        rootsText: `x₁ = ${r1.toFixed(4).replace(/\.?0+$/, '')},  x₂ = ${r2.toFixed(4).replace(/\.?0+$/, '')}`,
+      };
+    }
+    if (Math.abs(disc) <= 1e-9) {
+      return {
+        disc: 0,
+        vertex: `(${h.toFixed(3).replace(/\.?0+$/, '')}, ${k.toFixed(3).replace(/\.?0+$/, '')})`,
+        rootsText: `Repeated root x = ${h.toFixed(4).replace(/\.?0+$/, '')}`,
+      };
+    }
+    const imag = Math.sqrt(-disc) / (2 * Math.abs(a));
+    return {
+      disc,
+      vertex: `(${h.toFixed(3).replace(/\.?0+$/, '')}, ${k.toFixed(3).replace(/\.?0+$/, '')})`,
+      rootsText: `Complex: ${h.toFixed(3).replace(/\.?0+$/, '')} ± ${imag.toFixed(3).replace(/\.?0+$/, '')}i`,
+    };
+  }, [quadA, quadB, quadC]);
+
   useEffect(() => {
     window.__epiqueCloseActiveOverlay = () => {
       if (zoomImageUrl) {
         setZoomImageUrl(null);
+        return true;
+      }
+      if (testBuilderOpen) {
+        setTestBuilderOpen(false);
+        return true;
+      }
+      if (toolsModalOpen) {
+        setToolsModalOpen(false);
+        return true;
+      }
+      if (summaryOpen) {
+        setSummaryOpen(false);
         return true;
       }
       if (resourcesOpen) {
@@ -454,7 +574,18 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     return () => {
       window.__epiqueCloseActiveOverlay = null;
     };
-  }, [zoomImageUrl, resourcesOpen, flashcardsOpen, renameOpen, actionsMenuOpen, historyOpen, boardOpen]);
+  }, [
+    zoomImageUrl,
+    testBuilderOpen,
+    toolsModalOpen,
+    summaryOpen,
+    resourcesOpen,
+    flashcardsOpen,
+    renameOpen,
+    actionsMenuOpen,
+    historyOpen,
+    boardOpen,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -484,7 +615,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
     setSpeakingMessageId(msgId);
 
     const spokenText = cleanTextForSpeech(rawMarkdown);
-    if (isNativeAndroid()) {
+    if (isNativeStandaloneApp()) {
       try {
         if (settings.ttsProvider !== 'browser') {
           const nativeAudio = await nativeTtsRequest(spokenText, settings.ttsVoice);
@@ -1049,6 +1180,47 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setTestTopic(isFreshDraft ? course.subject : course.title);
+                      setTestCount(10);
+                      setTestBuilderOpen(true);
+                      setActionsMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                  >
+                    <ListChecks className="w-3.5 h-3.5" />
+                    Create Practice Test
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveDiagram(null);
+                      setForceBlankBoardNonce((n) => n + 1);
+                      setBoardOpen(true);
+                      setActionsMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    Open Blank Whiteboard
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormulaSubject(STEM_FORMULAS[course.subject] ? course.subject : 'Mathematics');
+                      setToolsModalOpen(true);
+                      setActionsMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    Calculator & Formulas
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
                       const seedQuery = isFreshDraft ? course.subject : course.title;
                       setResourceQuery(seedQuery);
                       setResourcesOpen(true);
@@ -1091,6 +1263,20 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                     >
                       <Layers className="w-3.5 h-3.5" />
                       Study Flashcards ({sessionFlashcards.length})
+                    </button>
+                  )}
+
+                  {(sessionFlashcards.length > 0 || courseHighlights.length > 0 || messages.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSummaryOpen(true);
+                        setActionsMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-left font-medium hover:bg-[#F4F4F6] dark:hover:bg-[#24242C]"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      Study Notes & Review
                     </button>
                   )}
 
@@ -1254,6 +1440,7 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
               initialUserSnapshot={whiteboardSnapshot}
               onSaveSnapshot={onSaveWhiteboardSnapshot}
               onCloseBoard={() => setBoardOpen(false)}
+              forceBlankNonce={forceBlankBoardNonce}
             />
           </section>
         )}
@@ -1275,8 +1462,46 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
                   Fresh Study Studio
                 </h2>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm">
-                  AI names your session and selects matching subject artwork automatically. Attach photos/PDFs or open Board anytime.
+                  Ask for deep step-by-step explanations, create a custom 10-question practice test, or open a blank whiteboard.
                 </p>
+
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTestTopic(course.subject);
+                      setTestCount(10);
+                      setTestBuilderOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-1.5 text-xs font-semibold hover:opacity-90"
+                  >
+                    <ListChecks className="w-3.5 h-3.5" />
+                    Practice Test
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveDiagram(null);
+                      setForceBlankBoardNonce((n) => n + 1);
+                      setBoardOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F4F6] dark:bg-[#222229] text-neutral-900 dark:text-neutral-100 px-3.5 py-1.5 text-xs font-semibold hover:opacity-85"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5" />
+                    Blank Board
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormulaSubject(STEM_FORMULAS[course.subject] ? course.subject : 'Mathematics');
+                      setToolsModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F4F6] dark:bg-[#222229] text-neutral-900 dark:text-neutral-100 px-3.5 py-1.5 text-xs font-semibold hover:opacity-85"
+                  >
+                    <Calculator className="w-3.5 h-3.5" />
+                    Calc & Formulas
+                  </button>
+                </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-lg">
                   {contextualSuggestions.map((suggestion) => (
@@ -1738,65 +1963,569 @@ export const TutorStudioView: React.FC<TutorStudioViewProps> = ({
         </div>
       )}
 
-      {/* Session Flashcards Study Modal */}
-      {flashcardsOpen && sessionFlashcards.length > 0 && (
+      {/* Upgraded Session Flashcards Study Modal */}
+      {flashcardsOpen && orderedFlashcards.length > 0 && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Session flashcards"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
         >
-          <div className="w-full max-w-md rounded-[28px] bg-white dark:bg-[#16161A] p-5 shadow-2xl space-y-4">
+          {(() => {
+            const safeIdx = flashcardIndex % orderedFlashcards.length;
+            const currentCard = orderedFlashcards[safeIdx];
+            const masteredCount = sessionFlashcards.filter((c) => masteredTerms[c.term]).length;
+            const isMastered = Boolean(currentCard && masteredTerms[currentCard.term]);
+            return (
+              <div className="w-full max-w-md rounded-[28px] bg-white dark:bg-[#16161A] p-5 shadow-2xl space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-semibold font-tabular text-neutral-500">
+                      Card {safeIdx + 1} / {orderedFlashcards.length}
+                    </span>
+                    <span className="ml-2 text-[11px] font-medium text-neutral-400 font-tabular">
+                      · {masteredCount}/{sessionFlashcards.length} mastered
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const indices = sessionFlashcards.map((_, idx) => idx);
+                        for (let i = indices.length - 1; i > 0; i--) {
+                          const j = Math.floor(Math.random() * (i + 1));
+                          [indices[i], indices[j]] = [indices[j], indices[i]];
+                        }
+                        setFlashcardShuffleOrder(indices);
+                        setFlashcardIndex(0);
+                        setFlashcardFlipped(false);
+                      }}
+                      title="Shuffle cards"
+                      className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center text-neutral-700 dark:text-neutral-200"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlashcardReviewOnly((v) => !v);
+                        setFlashcardIndex(0);
+                        setFlashcardFlipped(false);
+                      }}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                        flashcardReviewOnly
+                          ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                          : 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-300'
+                      }`}
+                    >
+                      {flashcardReviewOnly ? 'Unmastered' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlashcardsOpen(false)}
+                      className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setFlashcardFlipped((f) => !f)}
+                  className="w-full min-h-[168px] rounded-[22px] bg-[#F4F4F6] dark:bg-[#222228] p-6 flex flex-col items-center justify-center text-center gap-2 transition-colors hover:opacity-95"
+                >
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
+                    {flashcardFlipped ? 'Definition (Tap to flip)' : 'Term (Tap to reveal)'}
+                  </span>
+                  <p className="text-base sm:text-lg font-bold text-neutral-950 dark:text-white leading-snug">
+                    {flashcardFlipped ? currentCard?.definition : currentCard?.term}
+                  </p>
+                  <RotateCw className="w-3.5 h-3.5 text-neutral-400 mt-1" />
+                </button>
+
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!currentCard) return;
+                      setMasteredTerms((prev) => ({
+                        ...prev,
+                        [currentCard.term]: !prev[currentCard.term],
+                      }));
+                    }}
+                    className={`rounded-full px-3.5 py-2 text-xs font-semibold ${
+                      isMastered
+                        ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                        : 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-200'
+                    }`}
+                  >
+                    {isMastered ? 'Mastered ✓' : 'Mark Got It'}
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlashcardFlipped(false);
+                        setFlashcardIndex((i) => (i - 1 + orderedFlashcards.length) % orderedFlashcards.length);
+                      }}
+                      className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-4 py-2 text-xs font-semibold"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFlashcardFlipped(false);
+                        setFlashcardIndex((i) => (i + 1) % orderedFlashcards.length);
+                      }}
+                      className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-5 py-2 text-xs font-semibold"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Custom N-Question Practice Test Builder Modal */}
+      {testBuilderOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create practice test"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const cleanTopic = testTopic.trim() || course.subject;
+              const safeCount = Math.max(1, Math.min(25, Math.round(testCount || 10)));
+              setTestBuilderOpen(false);
+              sendPrompt(
+                `Create a ${safeCount}-question practice test on "${cleanTopic}" in ${course.subject} (${testDifficulty} level, ${testFormat} format). Provide clear solutions and explanations for each question.`,
+              );
+            }}
+            className="w-full max-w-md rounded-[28px] bg-white dark:bg-[#16161A] p-5 shadow-2xl space-y-4"
+          >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold font-tabular text-neutral-500">
-                Flashcard {flashcardIndex + 1} / {sessionFlashcards.length}
-              </span>
+              <div>
+                <h3 className="text-base font-bold text-neutral-950 dark:text-white">
+                  Create Practice Test
+                </h3>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Defaults to 10 graded questions, or set your own count (1–25).
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setFlashcardsOpen(false)}
+                onClick={() => setTestBuilderOpen(false)}
                 className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setFlashcardFlipped((f) => !f)}
-              className="w-full min-h-[160px] rounded-[22px] bg-[#F4F4F6] dark:bg-[#222228] p-6 flex flex-col items-center justify-center text-center gap-2 transition-colors hover:opacity-95"
-            >
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                {flashcardFlipped ? 'Definition (Tap to flip)' : 'Term (Tap to reveal)'}
-              </span>
-              <p className="text-base sm:text-lg font-bold text-neutral-950 dark:text-white leading-snug">
-                {flashcardFlipped
-                  ? sessionFlashcards[flashcardIndex]?.definition
-                  : sessionFlashcards[flashcardIndex]?.term}
-              </p>
-              <RotateCw className="w-3.5 h-3.5 text-neutral-400 mt-1" />
-            </button>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                  Topic or Chapter Focus
+                </label>
+                <input
+                  type="text"
+                  value={testTopic}
+                  onChange={(e) => setTestTopic(e.target.value)}
+                  placeholder={`e.g. ${course.subject} key concepts`}
+                  className="w-full rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] px-3.5 py-2.5 text-sm text-neutral-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
+                />
+              </div>
 
-            <div className="flex items-center justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                    Number of Questions
+                  </label>
+                  <span className="text-[11px] font-tabular font-bold text-neutral-900 dark:text-white">
+                    {testCount} questions
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {[5, 10, 15, 20].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setTestCount(n)}
+                      className={`flex-1 rounded-xl py-1.5 text-xs font-semibold font-tabular ${
+                        testCount === n
+                          ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                          : 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-300'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    min={1}
+                    max={25}
+                    value={testCount}
+                    onChange={(e) => setTestCount(Math.max(1, Math.min(25, Number(e.target.value) || 10)))}
+                    aria-label="Custom question count"
+                    className="w-16 rounded-xl bg-[#F4F4F6] dark:bg-[#222227] px-2.5 py-1.5 text-xs font-semibold font-tabular text-center text-neutral-950 dark:text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                    Format
+                  </label>
+                  <select
+                    value={testFormat}
+                    onChange={(e) => setTestFormat(e.target.value as 'Mixed' | 'Multiple Choice' | 'Short Answer')}
+                    className="w-full rounded-xl bg-[#F4F4F6] dark:bg-[#222227] px-3 py-2 text-xs font-medium text-neutral-950 dark:text-white focus:outline-none"
+                  >
+                    <option value="Mixed">Mixed Exam</option>
+                    <option value="Multiple Choice">Multiple Choice</option>
+                    <option value="Short Answer">Short Answer</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300">
+                    Difficulty
+                  </label>
+                  <select
+                    value={testDifficulty}
+                    onChange={(e) => setTestDifficulty(e.target.value as 'Foundation' | 'Standard' | 'Challenge')}
+                    className="w-full rounded-xl bg-[#F4F4F6] dark:bg-[#222227] px-3 py-2 text-xs font-medium text-neutral-950 dark:text-white focus:outline-none"
+                  >
+                    <option value="Foundation">Foundation</option>
+                    <option value="Standard">Standard Exam</option>
+                    <option value="Challenge">Challenge</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setFlashcardFlipped(false);
-                  setFlashcardIndex((i) => (i - 1 + sessionFlashcards.length) % sessionFlashcards.length);
-                }}
+                onClick={() => setTestBuilderOpen(false)}
                 className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-4 py-2 text-xs font-semibold"
               >
-                Previous
+                Cancel
               </button>
               <button
-                type="button"
-                onClick={() => {
-                  setFlashcardFlipped(false);
-                  setFlashcardIndex((i) => (i + 1) % sessionFlashcards.length);
-                }}
-                className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-5 py-2 text-xs font-semibold"
+                type="submit"
+                disabled={isBusy}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-5 py-2 text-xs font-semibold disabled:opacity-40"
               >
-                Next Card
+                <ListChecks className="w-3.5 h-3.5" />
+                Generate {testCount}-Q Test
               </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Scientific Calculator, Quadratic Solver & STEM Formula Sheet Modal */}
+      {toolsModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Calculator and STEM Formula Sheet"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+        >
+          <div className="w-full max-w-xl max-h-[86dvh] flex flex-col rounded-[28px] bg-white dark:bg-[#16161A] shadow-2xl overflow-hidden">
+            <div className="px-5 pt-4 pb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setToolsTab('calculator')}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    toolsTab === 'calculator'
+                      ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                      : 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  Calculator & Solver
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setToolsTab('formulas')}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    toolsTab === 'formulas'
+                      ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                      : 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  STEM Formula Sheet
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setToolsModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-5 space-y-4">
+              {toolsTab === 'calculator' ? (
+                <>
+                  <div className="rounded-[22px] bg-[#F4F4F6] dark:bg-[#202026] p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-neutral-900 dark:text-white">
+                        Scientific Expression Evaluator
+                      </span>
+                      <span className="text-[11px] font-semibold font-tabular text-neutral-500">
+                        Zero AI quota · Instant
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={calcExpr}
+                      onChange={(e) => setCalcExpr(e.target.value)}
+                      placeholder="e.g. sqrt(144) + 2*sin(pi/6)"
+                      className="w-full rounded-xl bg-white dark:bg-[#141418] px-3.5 py-2.5 text-sm font-mono text-neutral-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-neutral-900 dark:focus:ring-white"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {['sqrt(', 'pi', 'sin(', 'cos(', 'tan(', 'log(', 'ln(', 'exp(', '^2'].map((tok) => (
+                        <button
+                          key={tok}
+                          type="button"
+                          onClick={() => setCalcExpr((p) => `${p}${tok}`)}
+                          className="rounded-lg bg-white dark:bg-[#16161A] px-2.5 py-1 text-[11px] font-mono font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-80"
+                        >
+                          {tok}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="rounded-xl bg-white dark:bg-[#16161A] px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-xs text-neutral-500">Result</span>
+                      <span className="text-base font-bold font-tabular text-neutral-950 dark:text-white">
+                        {calcResult !== null ? Number(calcResult.toFixed(8)).toString() : '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[22px] bg-[#F4F4F6] dark:bg-[#202026] p-4 space-y-3">
+                    <p className="text-xs font-bold text-neutral-900 dark:text-white">
+                      Quadratic Solver (ax² + bx + c = 0)
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { label: 'a', val: quadA, set: setQuadA },
+                        { label: 'b', val: quadB, set: setQuadB },
+                        { label: 'c', val: quadC, set: setQuadC },
+                      ].map((f) => (
+                        <label key={f.label} className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-neutral-500">
+                            {f.label}
+                          </span>
+                          <input
+                            type="number"
+                            step="any"
+                            value={f.val}
+                            onChange={(e) => f.set(e.target.value)}
+                            className="w-full rounded-xl bg-white dark:bg-[#141418] px-3 py-2 text-xs font-tabular font-semibold text-neutral-950 dark:text-white focus:outline-none"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {quadResult ? (
+                      <div className="rounded-xl bg-white dark:bg-[#16161A] p-3 text-xs space-y-1">
+                        <p className="font-semibold text-neutral-950 dark:text-white font-tabular">
+                          {quadResult.rootsText}
+                        </p>
+                        <p className="text-neutral-500 dark:text-neutral-400 font-tabular">
+                          Discriminant Δ = {quadResult.disc.toFixed(3).replace(/\.?0+$/, '')} · Vertex {quadResult.vertex}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-neutral-500">Enter a non-zero coefficient a.</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                    {Object.keys(STEM_FORMULAS).map((subj) => (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => setFormulaSubject(subj)}
+                        className={`rounded-full px-3 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                          formulaSubject === subj
+                            ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                            : 'bg-[#F4F4F6] dark:bg-[#222227] text-neutral-700 dark:text-neutral-300'
+                        }`}
+                      >
+                        {subj}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-2">
+                    {(STEM_FORMULAS[formulaSubject] ?? STEM_FORMULAS.Mathematics).map((item) => (
+                      <div
+                        key={item.name}
+                        className="rounded-2xl bg-[#F4F4F6] dark:bg-[#202026] p-3.5 flex flex-col gap-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-neutral-950 dark:text-white">
+                            {item.name}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setToolsModalOpen(false);
+                              sendPrompt(
+                                `Explain ${item.name} (${item.note}) step by step with a worked numerical example.`,
+                              );
+                            }}
+                            className="rounded-full bg-white dark:bg-[#141418] px-2.5 py-1 text-[10px] font-semibold text-neutral-800 dark:text-neutral-200 hover:opacity-85 shrink-0"
+                          >
+                            Explain
+                          </button>
+                        </div>
+                        <div className="text-xs text-neutral-900 dark:text-neutral-100">
+                          <MarkdownMath content={item.formula} />
+                        </div>
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          <MarkdownMath content={item.note} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Study Summary, Key Concepts & Highlights Review Modal */}
+      {summaryOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Study notes and key concepts summary"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+        >
+          <div className="w-full max-w-xl max-h-[85dvh] flex flex-col rounded-[28px] bg-white dark:bg-[#16161A] shadow-2xl overflow-hidden">
+            <div className="px-5 pt-4 pb-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white">
+                  Study Summary & Key Concepts
+                </h3>
+                <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {sessionFlashcards.length} key terms · {courseHighlights.length} saved highlights
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSummaryOpen(false)}
+                className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-5 pb-5 space-y-4">
+              {sessionFlashcards.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                    Key Terms Covered
+                  </h4>
+                  <div className="space-y-1.5">
+                    {sessionFlashcards.map((kw) => (
+                      <div
+                        key={kw.term}
+                        className="rounded-2xl bg-[#F4F4F6] dark:bg-[#202026] px-3.5 py-2.5 text-xs"
+                      >
+                        <p className="font-bold text-neutral-950 dark:text-white">{kw.term}</p>
+                        <p className="text-neutral-600 dark:text-neutral-300 mt-0.5 leading-relaxed">
+                          {kw.definition}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {courseHighlights.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+                    Your Highlights
+                  </h4>
+                  <div className="space-y-1.5">
+                    {courseHighlights.map((hl) => (
+                      <div
+                        key={hl.id}
+                        className="rounded-2xl bg-[#F4F4F6] dark:bg-[#202026] px-3.5 py-2.5 text-xs flex items-start justify-between gap-2"
+                      >
+                        <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed">
+                          {hl.excerpt}
+                        </p>
+                        {onDeleteHighlight && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteHighlight(hl.id)}
+                            aria-label="Remove highlight"
+                            className="text-neutral-400 hover:text-red-500 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {sessionFlashcards.length === 0 && courseHighlights.length === 0 && (
+                <p className="text-xs text-neutral-500 text-center py-6">
+                  Highlight important lines in the tutor chat or explore lessons to build your revision sheet here.
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                {messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSummaryOpen(false);
+                      handleExportPdf();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-4 py-2 text-xs font-semibold text-neutral-800 dark:text-neutral-100"
+                  >
+                    <FileDown className="w-3.5 h-3.5" />
+                    Export PDF
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const termsList = sessionFlashcards.slice(0, 6).map((c) => c.term).join(', ');
+                    setSummaryOpen(false);
+                    sendPrompt(
+                      termsList
+                        ? `Create a 10-question practice test covering: ${termsList} in ${course.subject}.`
+                        : `Create a 10-question practice test reviewing ${course.title}.`,
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-2 text-xs font-semibold"
+                >
+                  <ListChecks className="w-3.5 h-3.5" />
+                  10-Q Review Test
+                </button>
+              </div>
             </div>
           </div>
         </div>

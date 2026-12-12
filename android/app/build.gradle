@@ -39,8 +39,8 @@ android {
         applicationId "com.epiquetechnologies.epiquestudystudio"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.0.1"
+        versionCode 3
+        versionName "1.0.2"
         buildConfigField "String", "GEMINI_PRIMARY_KEY", "\"${primaryMobileKey}\""
         buildConfigField "String", "GEMINI_SECONDARY_KEY", "\"${secondaryMobileKey}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

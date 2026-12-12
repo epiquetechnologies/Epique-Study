@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, KeyRound, Lock, LogIn, Mail, MessageCircle, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
-import { apiUrl, isNativeAndroid } from '../utils/api';
+import { apiUrl, isNativeStandaloneApp } from '../utils/api';
 import { redeemBetaCodeLocally } from '../utils/betaCodes';
 
 interface BetaAccessGateProps {
@@ -35,8 +35,8 @@ export const BetaAccessGate: React.FC<BetaAccessGateProps> = ({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      // 1. Try server redemption on Web with a 3.5s timeout (skip directly to local crypto in standalone APK)
-      if (!isNativeAndroid()) {
+      // 1. Try server redemption on Web with a 3.5s timeout (skip directly to local crypto in standalone APK/EXE)
+      if (!isNativeStandaloneApp()) {
         try {
           const controller = new AbortController();
           const timeoutId = setTimeout(() => controller.abort(), 3500);

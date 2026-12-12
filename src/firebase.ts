@@ -22,6 +22,17 @@ declare global {
       saveBase64File?: (fileName: string, mimeType: string, base64OrDataUrl: string) => boolean;
       startNativeVoiceInput?: () => void;
     };
+    EpiqueDesktop?: {
+      isNativeDesktop?: () => boolean;
+      getCapabilitiesJson?: () => string;
+      setSystemTheme?: (isDark: boolean) => void;
+      startDrag?: () => void;
+      minimize?: () => void;
+      toggleMaximize?: () => void;
+      close?: () => void;
+      isMaximized?: () => boolean;
+    };
+    __epiqueDesktopMaximized?: boolean;
     __epiqueNativeGoogleCallback?: ((idToken: string | null, error: string | null) => void) | null;
     __epiqueNativeVoiceCallback?: ((transcript: string | null, error: string | null) => void) | null;
     __epiqueHandleAndroidBack?: (() => boolean) | null;
@@ -205,7 +216,10 @@ export async function signInWithGoogle(): Promise<User> {
       throw new Error('Google sign-in popup was closed before finishing.');
     }
     if (code === 'auth/unauthorized-domain') {
-      throw new Error('Add this domain in Firebase Console -> Authentication -> Settings -> Authorized domains.');
+      const host = typeof window !== 'undefined' && window.location?.hostname ? window.location.hostname : 'this domain';
+      throw new Error(
+        `Add "${host}" in Firebase Console (${firebaseConfig.projectId}) -> Authentication -> Settings -> Authorized domains.`,
+      );
     }
     throw err;
   }

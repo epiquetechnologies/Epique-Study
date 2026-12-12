@@ -229,6 +229,26 @@ export interface EducationalResource {
   meta?: string;
 }
 
+export interface QuizTestQuestion {
+  id: string;
+  prompt: string;
+  type?: 'mcq' | 'short';
+  options?: string[];
+  correctIndex?: number;
+  sampleAnswer?: string;
+  explanation: string;
+}
+
+export interface QuizTestWidget {
+  id: string;
+  kind: 'quiz_test';
+  title: string;
+  subject?: string;
+  badge?: string;
+  accent?: WidgetThemeAccent;
+  questions: QuizTestQuestion[];
+}
+
 export type StudyWidget =
   | MultipleChoiceWidget
   | SelectBlankWidget
@@ -236,7 +256,8 @@ export type StudyWidget =
   | StructuredBreakdownWidget
   | CodeRunnerWidget
   | CustomThemeWidget
-  | DynamicUiWidget;
+  | DynamicUiWidget
+  | QuizTestWidget;
 
 export interface TextbookSubtopic {
   id: string;

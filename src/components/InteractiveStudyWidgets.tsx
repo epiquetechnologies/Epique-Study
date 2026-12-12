@@ -10,12 +10,16 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
   Code2,
   Columns2,
   Copy,
   GitCommitHorizontal,
   HelpCircle,
   Layers,
+  LayoutList,
   Lightbulb,
   ListOrdered,
   Minus,
@@ -35,6 +39,7 @@ import type {
   DynamicUiTrigger,
   DynamicUiWidget,
   MultipleChoiceWidget,
+  QuizTestWidget,
   SelectBlankWidget,
   SortOrderWidget,
   StructuredBreakdownWidget,
@@ -61,87 +66,28 @@ interface InteractiveStudyWidgetsProps {
   onDynamicUiEvent?: (payload: DynamicUiCallbackPayload) => void;
 }
 
-const ACCENT_THEMES: Record<
-  WidgetThemeAccent,
-  {
-    cardRing: string;
-    headerTint: string;
-    softPanel: string;
-    badgeCls: string;
-    buttonCls: string;
-    barFillCls: string;
-  }
-> = {
-  emerald: {
-    cardRing: 'ring-1 ring-emerald-500/20 dark:ring-emerald-400/20',
-    headerTint: 'text-emerald-700 dark:text-emerald-300',
-    softPanel: 'bg-emerald-50/75 dark:bg-emerald-950/35',
-    badgeCls: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-200',
-    buttonCls: 'bg-emerald-700 text-white dark:bg-emerald-400 dark:text-neutral-950',
-    barFillCls: 'bg-emerald-600 dark:bg-emerald-400',
-  },
-  cobalt: {
-    cardRing: 'ring-1 ring-sky-500/20 dark:ring-sky-400/20',
-    headerTint: 'text-sky-700 dark:text-sky-300',
-    softPanel: 'bg-sky-50/75 dark:bg-sky-950/35',
-    badgeCls: 'bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-200',
-    buttonCls: 'bg-sky-700 text-white dark:bg-sky-400 dark:text-neutral-950',
-    barFillCls: 'bg-sky-600 dark:bg-sky-400',
-  },
-  amber: {
-    cardRing: 'ring-1 ring-amber-500/25 dark:ring-amber-400/20',
-    headerTint: 'text-amber-700 dark:text-amber-300',
-    softPanel: 'bg-amber-50/75 dark:bg-amber-950/35',
-    badgeCls: 'bg-amber-100 text-amber-950 dark:bg-amber-900/50 dark:text-amber-200',
-    buttonCls: 'bg-amber-700 text-white dark:bg-amber-400 dark:text-neutral-950',
-    barFillCls: 'bg-amber-600 dark:bg-amber-400',
-  },
-  rose: {
-    cardRing: 'ring-1 ring-rose-500/20 dark:ring-rose-400/20',
-    headerTint: 'text-rose-700 dark:text-rose-300',
-    softPanel: 'bg-rose-50/75 dark:bg-rose-950/35',
-    badgeCls: 'bg-rose-100 text-rose-900 dark:bg-rose-900/50 dark:text-rose-200',
-    buttonCls: 'bg-rose-700 text-white dark:bg-rose-400 dark:text-neutral-950',
-    barFillCls: 'bg-rose-600 dark:bg-rose-400',
-  },
-  violet: {
-    cardRing: 'ring-1 ring-violet-500/20 dark:ring-violet-400/20',
-    headerTint: 'text-violet-700 dark:text-violet-300',
-    softPanel: 'bg-violet-50/75 dark:bg-violet-950/35',
-    badgeCls: 'bg-violet-100 text-violet-900 dark:bg-violet-900/50 dark:text-violet-200',
-    buttonCls: 'bg-violet-700 text-white dark:bg-violet-400 dark:text-neutral-950',
-    barFillCls: 'bg-violet-600 dark:bg-violet-400',
-  },
-  teal: {
-    cardRing: 'ring-1 ring-teal-500/20 dark:ring-teal-400/20',
-    headerTint: 'text-teal-700 dark:text-teal-300',
-    softPanel: 'bg-teal-50/75 dark:bg-teal-950/35',
-    badgeCls: 'bg-teal-100 text-teal-900 dark:bg-teal-900/50 dark:text-teal-200',
-    buttonCls: 'bg-teal-700 text-white dark:bg-teal-400 dark:text-neutral-950',
-    barFillCls: 'bg-teal-600 dark:bg-teal-400',
-  },
-  slate: {
-    cardRing: 'ring-1 ring-black/5 dark:ring-white/10',
-    headerTint: 'text-neutral-600 dark:text-neutral-400',
-    softPanel: 'bg-[#F6F6F8] dark:bg-[#202026]',
-    badgeCls: 'bg-[#F4F4F6] text-neutral-700 dark:bg-[#222229] dark:text-neutral-300',
-    buttonCls: 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]',
-    barFillCls: 'bg-neutral-900 dark:bg-white',
-  },
+const NEUTRAL_WIDGET_THEME = {
+  cardRing: 'border border-black/[0.06] dark:border-white/[0.08]',
+  headerTint: 'text-neutral-600 dark:text-neutral-300',
+  softPanel: 'bg-[#F6F6F8] dark:bg-[#202026]',
+  badgeCls: 'bg-[#F4F4F6] text-neutral-700 dark:bg-[#222229] dark:text-neutral-300',
+  buttonCls: 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]',
+  barFillCls: 'bg-neutral-900 dark:bg-white',
 };
 
-function resolveAccentTheme(accent?: WidgetThemeAccent, subject?: string) {
+const ACCENT_THEMES: Record<WidgetThemeAccent, typeof NEUTRAL_WIDGET_THEME> = {
+  emerald: NEUTRAL_WIDGET_THEME,
+  cobalt: NEUTRAL_WIDGET_THEME,
+  amber: NEUTRAL_WIDGET_THEME,
+  rose: NEUTRAL_WIDGET_THEME,
+  violet: NEUTRAL_WIDGET_THEME,
+  teal: NEUTRAL_WIDGET_THEME,
+  slate: NEUTRAL_WIDGET_THEME,
+};
+
+function resolveAccentTheme(accent?: WidgetThemeAccent, _subject?: string) {
   if (accent && ACCENT_THEMES[accent]) return ACCENT_THEMES[accent];
-  const s = (subject || '').toLowerCase();
-  if (s.includes('biology')) return ACCENT_THEMES.emerald;
-  if (s.includes('physics')) return ACCENT_THEMES.cobalt;
-  if (s.includes('chemistry')) return ACCENT_THEMES.teal;
-  if (s.includes('math')) return ACCENT_THEMES.violet;
-  if (s.includes('computer')) return ACCENT_THEMES.cobalt;
-  if (s.includes('history') || s.includes('english')) return ACCENT_THEMES.amber;
-  if (s.includes('geography')) return ACCENT_THEMES.emerald;
-  if (s.includes('economics')) return ACCENT_THEMES.rose;
-  return ACCENT_THEMES.slate;
+  return NEUTRAL_WIDGET_THEME;
 }
 
 export const InlineMathText: React.FC<{ text: string }> = ({ text }) => {
@@ -1307,6 +1253,342 @@ const DynamicUiCard: React.FC<{
   );
 };
 
+const QuizTestCard: React.FC<{
+  widget: QuizTestWidget;
+  onSolved?: (id: string) => void;
+}> = ({ widget, onSolved }) => {
+  const [questionFilter, setQuestionFilter] = useState<string[] | null>(null);
+  const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [selectedOptions, setSelectedOptions] = useState<Record<string, number>>({});
+  const [shortInputs, setShortInputs] = useState<Record<string, string>>({});
+  const [selfMarked, setSelfMarked] = useState<Record<string, boolean>>({});
+  const [submitted, setSubmitted] = useState(false);
+
+  const visibleQuestions = useMemo(() => {
+    if (!questionFilter) return widget.questions;
+    return widget.questions.filter((q) => questionFilter.includes(q.id));
+  }, [widget.questions, questionFilter]);
+
+  useEffect(() => {
+    setQuestionFilter(null);
+    setActiveIndex(0);
+    setSelectedOptions({});
+    setShortInputs({});
+    setSelfMarked({});
+    setSubmitted(false);
+  }, [widget.id]);
+
+  const currentQ = visibleQuestions[Math.min(activeIndex, Math.max(0, visibleQuestions.length - 1))];
+
+  const isQuestionCorrect = (q: QuizTestWidget['questions'][number]): boolean => {
+    if (q.type === 'short' || !q.options || q.options.length === 0) {
+      return Boolean(selfMarked[q.id]);
+    }
+    return selectedOptions[q.id] === (q.correctIndex ?? 0);
+  };
+
+  const answeredCount = visibleQuestions.filter((q) =>
+    q.type === 'short' || !q.options?.length
+      ? Boolean(shortInputs[q.id]?.trim() || selfMarked[q.id] !== undefined)
+      : selectedOptions[q.id] !== undefined,
+  ).length;
+
+  const correctCount = submitted
+    ? visibleQuestions.filter((q) => isQuestionCorrect(q)).length
+    : 0;
+  const pct =
+    visibleQuestions.length > 0 ? Math.round((correctCount / visibleQuestions.length) * 100) : 0;
+
+  const missedIds = submitted
+    ? visibleQuestions.filter((q) => !isQuestionCorrect(q)).map((q) => q.id)
+    : [];
+
+  const handleSubmitTest = () => {
+    setSubmitted(true);
+    onSolved?.(widget.id);
+  };
+
+  const handleRetryMissed = () => {
+    if (missedIds.length === 0) return;
+    setQuestionFilter(missedIds);
+    setActiveIndex(0);
+    setSubmitted(false);
+    setSelectedOptions((prev) => {
+      const next = { ...prev };
+      for (const id of missedIds) delete next[id];
+      return next;
+    });
+    setSelfMarked((prev) => {
+      const next = { ...prev };
+      for (const id of missedIds) delete next[id];
+      return next;
+    });
+  };
+
+  const handleResetAll = () => {
+    setQuestionFilter(null);
+    setActiveIndex(0);
+    setSelectedOptions({});
+    setShortInputs({});
+    setSelfMarked({});
+    setSubmitted(false);
+  };
+
+  const renderQuestionBlock = (q: QuizTestWidget['questions'][number], numIndex: number) => {
+    const isMcq = q.type !== 'short' && Array.isArray(q.options) && q.options.length >= 2;
+    const picked = selectedOptions[q.id];
+    const rightIdx = q.correctIndex ?? 0;
+
+    return (
+      <div key={q.id} className="space-y-2.5">
+        <p className="text-xs sm:text-sm font-semibold text-neutral-950 dark:text-white leading-snug">
+          <span className="font-tabular font-bold text-neutral-500 mr-1.5">
+            {numIndex + 1}.
+          </span>
+          <InlineMathText text={q.prompt} />
+        </p>
+
+        {isMcq && q.options ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {q.options.map((opt, oIdx) => {
+              const isSelected = picked === oIdx;
+              const isRight = submitted && oIdx === rightIdx;
+              const isWrong = submitted && isSelected && oIdx !== rightIdx;
+              return (
+                <button
+                  key={`${q.id}-${oIdx}`}
+                  type="button"
+                  disabled={submitted}
+                  onClick={() =>
+                    setSelectedOptions((prev) => ({
+                      ...prev,
+                      [q.id]: oIdx,
+                    }))
+                  }
+                  className={`text-left rounded-xl px-3 py-2 text-xs font-medium transition-all ${
+                    isRight
+                      ? 'bg-emerald-600 text-white'
+                      : isWrong
+                        ? 'bg-red-600 text-white'
+                        : isSelected
+                          ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                          : 'bg-[#F4F4F6] dark:bg-[#222229] text-neutral-800 dark:text-neutral-200 hover:opacity-85'
+                  }`}
+                >
+                  <span className="font-tabular font-bold mr-1.5">
+                    {String.fromCharCode(65 + oIdx)}.
+                  </span>
+                  <InlineMathText text={opt} />
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <textarea
+              rows={2}
+              value={shortInputs[q.id] ?? ''}
+              onChange={(e) => setShortInputs((p) => ({ ...p, [q.id]: e.target.value }))}
+              placeholder="Write your working or answer..."
+              className="w-full rounded-xl bg-[#F4F4F6] dark:bg-[#222229] px-3 py-2 text-xs text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-1 focus:ring-neutral-950 dark:focus:ring-white resize-none"
+            />
+            {submitted && (
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-neutral-500">Mark scheme check:</span>
+                <button
+                  type="button"
+                  onClick={() => setSelfMarked((p) => ({ ...p, [q.id]: true }))}
+                  className={`rounded-full px-2.5 py-1 font-semibold ${
+                    selfMarked[q.id] === true
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-[#F4F4F6] dark:bg-[#222229] text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  Got it
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelfMarked((p) => ({ ...p, [q.id]: false }))}
+                  className={`rounded-full px-2.5 py-1 font-semibold ${
+                    selfMarked[q.id] === false
+                      ? 'bg-red-600 text-white'
+                      : 'bg-[#F4F4F6] dark:bg-[#222229] text-neutral-700 dark:text-neutral-300'
+                  }`}
+                >
+                  Needs review
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {submitted && (
+          <div className="rounded-xl bg-[#F6F6F8] dark:bg-[#202026] px-3 py-2 text-xs text-neutral-700 dark:text-neutral-200 leading-relaxed space-y-1">
+            {q.sampleAnswer && (
+              <p className="font-semibold text-neutral-900 dark:text-white">
+                Model answer: <InlineMathText text={q.sampleAnswer} />
+              </p>
+            )}
+            <p>
+              <InlineMathText text={q.explanation} />
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      data-testid="quiz-test-widget"
+      className="rounded-[18px] bg-white dark:bg-[#16161A] border border-black/[0.06] dark:border-white/[0.08] p-3.5 shadow-[0_1px_12px_rgba(0,0,0,0.045)] space-y-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <ClipboardCheck className="w-4 h-4 text-neutral-600 dark:text-neutral-300 shrink-0" />
+          <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-700 dark:text-neutral-200 truncate">
+            <InlineMathText text={widget.title} />
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-2.5 py-0.5 text-[10px] font-semibold font-tabular text-neutral-700 dark:text-neutral-300">
+            {submitted
+              ? `${correctCount}/${visibleQuestions.length} (${pct}%)`
+              : `${answeredCount}/${visibleQuestions.length} answered`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setViewMode((m) => (m === 'single' ? 'all' : 'single'))}
+            aria-label={viewMode === 'single' ? 'Show all test questions' : 'Show one question at a time'}
+            className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-2.5 py-0.5 text-[10px] font-semibold text-neutral-700 dark:text-neutral-300 hover:opacity-85"
+          >
+            <LayoutList className="w-3 h-3" />
+            {viewMode === 'single' ? 'All Qs' : 'Focus'}
+          </button>
+        </div>
+      </div>
+
+      {/* Numbered Progress Navigator Pills */}
+      {visibleQuestions.length > 1 && (
+        <div className="flex flex-wrap items-center gap-1">
+          {visibleQuestions.map((q, idx) => {
+            const isActive = viewMode === 'single' && idx === activeIndex;
+            const isAns =
+              q.type === 'short' || !q.options?.length
+                ? Boolean(shortInputs[q.id]?.trim())
+                : selectedOptions[q.id] !== undefined;
+            const right = submitted && isQuestionCorrect(q);
+            const wrong = submitted && !isQuestionCorrect(q);
+
+            return (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => {
+                  setViewMode('single');
+                  setActiveIndex(idx);
+                }}
+                aria-label={`Question ${idx + 1}`}
+                className={`w-7 h-7 rounded-full text-[11px] font-tabular font-bold transition-colors ${
+                  isActive
+                    ? 'bg-[#141416] text-white dark:bg-white dark:text-[#0B0B0D]'
+                    : right
+                      ? 'bg-emerald-600/15 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300'
+                      : wrong
+                        ? 'bg-red-600/15 text-red-700 dark:bg-red-400/20 dark:text-red-300'
+                        : isAns
+                          ? 'bg-neutral-800/15 dark:bg-white/20 text-neutral-950 dark:text-white'
+                          : 'bg-[#F4F4F6] dark:bg-[#222229] text-neutral-500 dark:text-neutral-400'
+                }`}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {viewMode === 'single' && currentQ ? (
+        <div className="space-y-3">
+          {renderQuestionBlock(currentQ, activeIndex)}
+          {visibleQuestions.length > 1 && (
+            <div className="flex items-center justify-between pt-1">
+              <button
+                type="button"
+                disabled={activeIndex === 0}
+                onClick={() => setActiveIndex((i) => Math.max(0, i - 1))}
+                className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-3 py-1.5 text-xs font-semibold disabled:opacity-35"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Prev
+              </button>
+              <span className="text-[11px] font-tabular text-neutral-500">
+                Question {activeIndex + 1} of {visibleQuestions.length}
+              </span>
+              <button
+                type="button"
+                disabled={activeIndex >= visibleQuestions.length - 1}
+                onClick={() => setActiveIndex((i) => Math.min(visibleQuestions.length - 1, i + 1))}
+                className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-3 py-1.5 text-xs font-semibold disabled:opacity-35"
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-4 divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+          {visibleQuestions.map((q, idx) => (
+            <div key={q.id} className={idx > 0 ? 'pt-3.5' : ''}>
+              {renderQuestionBlock(q, idx)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Action Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-black/[0.05] dark:border-white/[0.06]">
+        {!submitted ? (
+          <button
+            type="button"
+            onClick={handleSubmitTest}
+            disabled={answeredCount === 0}
+            className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-1.5 text-xs font-semibold disabled:opacity-40 hover:opacity-90 transition-opacity"
+          >
+            Submit Test ({answeredCount}/{visibleQuestions.length})
+          </button>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-bold text-neutral-950 dark:text-white">
+              Score: {correctCount}/{visibleQuestions.length} ({pct}%)
+            </span>
+            {missedIds.length > 0 && (
+              <button
+                type="button"
+                onClick={handleRetryMissed}
+                className="inline-flex items-center gap-1 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-xs font-semibold"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Retry Missed ({missedIds.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleResetAll}
+              className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F6] dark:bg-[#222229] px-3 py-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-200"
+            >
+              Reset Test
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = ({
   widgets,
   subject,
@@ -1318,7 +1600,15 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
   return (
     <div className="mt-3 space-y-2.5">
       {widgets.map((widget) => {
-        const accentCls = resolveAccentTheme(widget.accent, subject);
+        if (widget.kind === 'quiz_test') {
+          return (
+            <QuizTestCard
+              key={widget.id}
+              widget={widget}
+              onSolved={onWidgetSolved}
+            />
+          );
+        }
         if (widget.kind === 'dynamic_ui') {
           return (
             <DynamicUiCard
@@ -1342,7 +1632,7 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
         }
         if (widget.kind === 'multiple_choice') {
           return (
-            <div key={widget.id} className={`rounded-[18px] ${accentCls.cardRing}`}>
+            <div key={widget.id} className="rounded-[18px] border border-black/[0.06] dark:border-white/[0.08]">
               <MultipleChoiceCard
                 widget={widget}
                 onSolved={onWidgetSolved}
@@ -1352,7 +1642,7 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
         }
         if (widget.kind === 'select_blank') {
           return (
-            <div key={widget.id} className={`rounded-[18px] ${accentCls.cardRing}`}>
+            <div key={widget.id} className="rounded-[18px] border border-black/[0.06] dark:border-white/[0.08]">
               <SelectBlankCard
                 widget={widget}
                 onSolved={onWidgetSolved}
@@ -1362,7 +1652,7 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
         }
         if (widget.kind === 'sort_order') {
           return (
-            <div key={widget.id} className={`rounded-[18px] ${accentCls.cardRing}`}>
+            <div key={widget.id} className="rounded-[18px] border border-black/[0.06] dark:border-white/[0.08]">
               <SortOrderCard
                 widget={widget}
                 onSolved={onWidgetSolved}
@@ -1372,7 +1662,7 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
         }
         if (widget.kind === 'structured_breakdown') {
           return (
-            <div key={widget.id} className={`rounded-[18px] ${accentCls.cardRing}`}>
+            <div key={widget.id} className="rounded-[18px] border border-black/[0.06] dark:border-white/[0.08]">
               <StructuredBreakdownCard
                 widget={widget}
                 onSolved={onWidgetSolved}
@@ -1382,7 +1672,7 @@ export const InteractiveStudyWidgets: React.FC<InteractiveStudyWidgetsProps> = (
         }
         if (widget.kind === 'code_runner') {
           return (
-            <div key={widget.id} className={`rounded-[20px] ${accentCls.cardRing}`}>
+            <div key={widget.id} className="rounded-[20px] border border-black/[0.06] dark:border-white/[0.08]">
               <CodeRunnerCard
                 widget={widget}
                 onSolved={onWidgetSolved}

@@ -34,9 +34,34 @@ const FUNCTIONS: Record<string, (...args: number[]) => number> = {
   sin: (x = 0) => Math.sin(x),
   cos: (x = 0) => Math.cos(x),
   tan: (x = 0) => Math.tan(x),
+  asin: (x = 0) => (x >= -1 && x <= 1 ? Math.asin(x) : NaN),
+  acos: (x = 0) => (x >= -1 && x <= 1 ? Math.acos(x) : NaN),
+  atan: (x = 0) => Math.atan(x),
+  exp: (x = 0) => Math.exp(x),
   log: (x = 1) => (x > 0 ? Math.log10(x) : 0),
   ln: (x = 1) => (x > 0 ? Math.log(x) : 0),
 };
+
+/**
+ * Converts casual math expressions like "2x^2 - 3x + 1" or "y = 2(x + 1)" into explicit
+ * operator form compatible with evaluateSafeExpression.
+ */
+export function normalizeMathExpression(raw: string): string {
+  let s = raw
+    .trim()
+    .replace(/^(?:y|f\s*\(\s*x\s*\))\s*=\s*/i, '')
+    .replace(/[−–—]/g, '-')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/π/g, 'pi')
+    .replace(/²/g, '^2')
+    .replace(/³/g, '^3');
+  // Implicit multiplication: 2x -> 2*x, 2( -> 2*(, )x -> )*x, )( -> )*(, x( -> x*(
+  s = s.replace(/(\d)(?=[A-Za-z(])/g, '$1*');
+  s = s.replace(/\)(?=[A-Za-z0-9(])/g, ')*');
+  s = s.replace(/\b([xy])\s*(?=\()/gi, '$1*');
+  return s;
+}
 
 function tokenize(expr: string): Token[] {
   const tokens: Token[] = [];

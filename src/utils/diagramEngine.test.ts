@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildConceptSchematicDiagram,
+  buildMathGraphDiagram,
   DIAGRAM_VIEWBOX_HEIGHT,
   DIAGRAM_VIEWBOX_WIDTH,
+  isBoxyFlowchartDiagram,
   isRichDiagram,
   normalizeDiagramSpec,
   pickFallbackPresetForPrompt,
   PRESET_DIAGRAMS,
   sanitizeSvgPathData,
+  tryBuildMathGraphFromPrompt,
 } from './diagramEngine';
 import { getSubjectArtwork } from '../data/subjectArtwork';
 import { markdownToPlainPdfText } from './pdfExport';
@@ -233,4 +236,34 @@ test('pickFallbackPresetForPrompt matches new STEM presets and buildConceptSchem
   assert.ok(normalized.steps.length >= 8);
   assert.equal(isRichDiagram(normalized), true);
 });
+
+test('buildMathGraphDiagram & tryBuildMathGraphFromPrompt plot accurate Cartesian curves and detect boxy flowcharts', () => {
+  const graphed = buildMathGraphDiagram('y = x^2 - 4');
+  assert.ok(graphed);
+  const curveStep = graphed.steps.find((s) => s.kind === 'curve');
+  assert.ok(curveStep?.points && curveStep.points.length >= 20);
+  assert.equal(isRichDiagram(graphed), true);
+
+  const fromPrompt = tryBuildMathGraphFromPrompt('Please graph y = 2x + 1 on the whiteboard');
+  assert.ok(fromPrompt);
+  assert.ok(fromPrompt.steps.some((s) => s.kind === 'curve'));
+
+  assert.ok(pickFallbackPresetForPrompt('Draw the Bohr model of a carbon atom', 'Chemistry'));
+  assert.ok(pickFallbackPresetForPrompt('Show converging convex lens ray diagram', 'Physics'));
+  assert.ok(pickFallbackPresetForPrompt('Acid-base titration burette setup', 'Chemistry'));
+
+  const boxy = normalizeDiagramSpec({
+    title: 'Boxy',
+    steps: [
+      { kind: 'rect', x1: 60, y1: 100, w: 120, h: 60, label: 'A' },
+      { kind: 'arrow', x1: 180, y1: 130, x2: 260, y2: 130 },
+      { kind: 'rect', x1: 260, y1: 100, w: 120, h: 60, label: 'B' },
+      { kind: 'arrow', x1: 380, y1: 130, x2: 460, y2: 130 },
+      { kind: 'rect', x1: 460, y1: 100, w: 120, h: 60, label: 'C' },
+    ],
+  });
+  assert.equal(isBoxyFlowchartDiagram(boxy), true);
+  assert.equal(isBoxyFlowchartDiagram(PRESET_DIAGRAMS.humanHeart), false);
+});
+
 
