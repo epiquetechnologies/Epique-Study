@@ -425,8 +425,16 @@ public class MainActivity extends BridgeActivity {
 
     private void launchSignInWithGoogleSheet(String webClientId) {
         try {
+            GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(webClientId)
+                .setAutoSelectEnabled(false)
+                .build();
+
             GetSignInWithGoogleOption signInOption = new GetSignInWithGoogleOption.Builder(webClientId).build();
+
             GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
                 .addCredentialOption(signInOption)
                 .build();
 
@@ -445,46 +453,8 @@ public class MainActivity extends BridgeActivity {
                     public void onError(GetCredentialException e) {
                         if (e instanceof GetCredentialCancellationException) {
                             emitGoogleSignInResult(null, "Google sign-in was cancelled.");
-                            return;
-                        }
-                        launchGoogleIdFallback(webClientId, e);
-                    }
-                }
-            );
-        } catch (Exception ex) {
-            launchGoogleIdFallback(webClientId, ex);
-        }
-    }
-
-    private void launchGoogleIdFallback(String webClientId, Throwable priorError) {
-        try {
-            GetGoogleIdOption googleIdOption = new GetGoogleIdOption.Builder()
-                .setFilterByAuthorizedAccounts(false)
-                .setServerClientId(webClientId)
-                .setAutoSelectEnabled(false)
-                .build();
-
-            GetCredentialRequest request = new GetCredentialRequest.Builder()
-                .addCredentialOption(googleIdOption)
-                .build();
-
-            credentialManager.getCredentialAsync(
-                MainActivity.this,
-                request,
-                null,
-                ContextCompat.getMainExecutor(MainActivity.this),
-                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-                    @Override
-                    public void onResult(GetCredentialResponse result) {
-                        handleCredentialResponse(result);
-                    }
-
-                    @Override
-                    public void onError(GetCredentialException e) {
-                        if (e instanceof GetCredentialCancellationException) {
-                            emitGoogleSignInResult(null, "Google sign-in was cancelled.");
                         } else {
-                            emitGoogleSignInResult(null, formatCredentialError(e != null ? e : priorError));
+                            emitGoogleSignInResult(null, formatCredentialError(e));
                         }
                     }
                 }

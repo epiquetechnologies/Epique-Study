@@ -87,7 +87,7 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
   }, {
     "url": "index.html",
-    "revision": "0c673cf5f15a34d7989cba2ffb5a0d53"
+    "revision": "cbd6a7fa1cb0d2c27c6917b5c164837b"
   }, {
     "url": "icon.svg",
     "revision": "138130c2cced4b00a57d6edba0fef8fc"
@@ -107,16 +107,16 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-B_dfWLHp.js",
     "revision": null
   }, {
-    "url": "assets/index.es-Ci2Ss8_g.js",
-    "revision": null
-  }, {
-    "url": "assets/index-Dzn_xOEq.js",
+    "url": "assets/index.es-C4yahZdx.js",
     "revision": null
   }, {
     "url": "assets/index-DZjQov3a.css",
     "revision": null
   }, {
-    "url": "assets/html2canvas-Vx6gGDmX.js",
+    "url": "assets/index-4sHRYH47.js",
+    "revision": null
+  }, {
+    "url": "assets/html2canvas-Dt8xz92O.js",
     "revision": null
   }, {
     "url": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",

@@ -181,6 +181,19 @@ export async function signInWithGoogle(): Promise<User> {
         }
         window.__epiqueNativeGoogleCallback = null;
         if (errorMsg || !idToken) {
+          if (errorMsg && errorMsg !== 'Google sign-in was cancelled.') {
+            try {
+              const popupResult = await signInWithPopup(auth, googleProvider);
+              resolve(popupResult.user);
+              return;
+            } catch (popupErr) {
+              const pCode = (popupErr as { code?: string })?.code || '';
+              if (pCode && pCode !== 'auth/popup-closed-by-user' && pCode !== 'auth/cancelled-popup-request') {
+                reject(new Error(errorMsg));
+                return;
+              }
+            }
+          }
           reject(new Error(errorMsg || 'Google sign-in was cancelled.'));
           return;
         }
