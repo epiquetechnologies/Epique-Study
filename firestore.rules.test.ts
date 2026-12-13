@@ -93,3 +93,11 @@ test('UserProfile supports customization, accountId, streak dates, uploaded avat
 test('Storage management rule allows deletion of 7-day expired cloud messages by conversation members', () => {
   assert.match(rules, /expiresAt <= request\.time/);
 });
+
+test('Verified Epique admin rules allow monitoring users, activities, and messaging chat inboxes', () => {
+  assert.match(rules, /function isAdmin\(\)/);
+  assert.match(rules, /allow list: if isAdmin\(\) && resource\.data\.uid is string/);
+  assert.match(rules, /isAdmin\(\) \|\| isConversationMember\(conversationId\)/);
+  assert.match(rules, /isAdmin\(\) && resource\.data\.ownerId == userId/);
+});
+

@@ -376,7 +376,8 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
       allow create: if isValidId(userId)
         && isAuthenticatedUser()
         && isOwner(userId)
@@ -400,7 +401,7 @@ service cloud.firestore {
       allow delete: if false;
 
       match /friends/{friendId} {
-        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId)
           && isValidId(friendId)
           && isAuthenticatedUser()
@@ -424,7 +425,7 @@ service cloud.firestore {
       }
 
       match /inbox/{notificationId} {
-        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId)
           && isValidId(notificationId)
           && isAuthenticatedUser()
@@ -440,12 +441,15 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-        allow delete: if isValidId(userId) && isValidId(notificationId) && isAuthenticatedUser() && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(notificationId) && isAuthenticatedUser() && (isOwner(userId) || isAdmin());
       }
 
       match /courses/{courseId} {
-        allow get: if isValidId(userId) && isValidId(courseId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(courseId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (
+          (isOwner(userId) && resource.data.ownerId == request.auth.uid)
+          || (isAdmin() && resource.data.ownerId == userId)
+        );
         allow create: if isValidId(userId)
           && isValidId(courseId)
           && isAuthenticatedUser()
@@ -468,9 +472,11 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(courseId) && isAuthenticatedUser() && isOwner(userId);
 
         match /messages/{messageId} {
-          allow get: if isValidId(userId) && isValidId(courseId) && isValidId(messageId) && isOwner(userId);
-          allow list: if isValidId(userId) && isValidId(courseId) && isOwner(userId)
-            && resource.data.ownerId == request.auth.uid;
+          allow get: if isValidId(userId) && isValidId(courseId) && isValidId(messageId) && (isOwner(userId) || isAdmin());
+          allow list: if isValidId(userId) && isValidId(courseId) && (
+            (isOwner(userId) && resource.data.ownerId == request.auth.uid)
+            || (isAdmin() && resource.data.ownerId == userId)
+          );
           allow create: if isValidId(userId)
             && isValidId(courseId)
             && isValidId(messageId)
@@ -484,8 +490,11 @@ service cloud.firestore {
       }
 
       match /highlights/{highlightId} {
-        allow get: if isValidId(userId) && isValidId(highlightId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(highlightId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (
+          (isOwner(userId) && resource.data.ownerId == request.auth.uid)
+          || (isAdmin() && resource.data.ownerId == userId)
+        );
         allow create: if isValidId(userId)
           && isValidId(highlightId)
           && isAuthenticatedUser()
@@ -528,8 +537,12 @@ service cloud.firestore {
 
     match /friend_requests/{requestId} {
       allow get: if isValidId(requestId) && isSignedIn()
-        && (isOwner(resource.data.senderUid) || isOwner(resource.data.receiverUid));
-      allow list: if isSignedIn() && (resource.data.receiverUid == request.auth.uid || resource.data.senderUid == request.auth.uid);
+        && (isOwner(resource.data.senderUid) || isOwner(resource.data.receiverUid) || isAdmin());
+      allow list: if isSignedIn() && (
+        resource.data.receiverUid == request.auth.uid
+        || resource.data.senderUid == request.auth.uid
+        || (isAdmin() && resource.data.senderUid is string)
+      );
       allow create: if isValidId(requestId)
         && isAuthenticatedUser()
         && isValidFriendRequest(incoming(), requestId)
@@ -549,14 +562,14 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isValidId(requestId)
         && isAuthenticatedUser()
-        && (isOwner(existing().senderUid) || isOwner(existing().receiverUid));
+        && (isOwner(existing().senderUid) || isOwner(existing().receiverUid) || isAdmin());
     }
 
     match /conversations/{conversationId} {
       allow get: if isValidId(conversationId) && isSignedIn()
-        && (request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
+        && (isAdmin() || request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
       allow list: if isSignedIn()
-        && (request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
+        && (isAdmin() || request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
       allow create: if isValidId(conversationId)
         && isAuthenticatedUser()
         && isValidConversation(incoming(), conversationId)
@@ -572,6 +585,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'topic', 'subject', 'syllabus', 'avatarUrl', 'isPublic',
+              'adminUids', 'memberUids', 'memberDetails', 'lastMessage', 'updatedAt'
+            ]))
+          ||
           (isGroupAdmin(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'topic', 'subject', 'syllabus', 'avatarUrl', 'isPublic',
@@ -596,20 +615,20 @@ service cloud.firestore {
             && incoming().memberUids.size() == existing().memberUids.size() - 1
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'memberDetails', 'adminUids', 'updatedAt']))
         );
-      allow delete: if isValidId(conversationId) && isAuthenticatedUser() && isGroupAdmin(existing());
+      allow delete: if isValidId(conversationId) && isAuthenticatedUser() && (isGroupAdmin(existing()) || isAdmin());
 
       match /messages/{messageId} {
-        allow get, list: if isValidId(conversationId) && isConversationMember(conversationId);
+        allow get, list: if isValidId(conversationId) && (isAdmin() || isConversationMember(conversationId));
         allow create: if isValidId(conversationId)
           && isValidId(messageId)
           && isAuthenticatedUser()
-          && isConversationMember(conversationId)
+          && (isAdmin() || isConversationMember(conversationId))
           && isValidConversationMessage(incoming(), conversationId, messageId)
           && incoming().createdAt == request.time;
         allow update: if isValidId(conversationId)
           && isValidId(messageId)
           && isAuthenticatedUser()
-          && isConversationMember(conversationId)
+          && (isAdmin() || isConversationMember(conversationId))
           && isValidConversationMessage(incoming(), conversationId, messageId)
           && incoming().id == existing().id
           && incoming().conversationId == existing().conversationId
@@ -621,7 +640,8 @@ service cloud.firestore {
             || incoming().diff(existing()).affectedKeys().hasOnly(['poll'])
             || incoming().diff(existing()).affectedKeys().hasOnly(['deletedFor'])
             || ((isOwner(existing().senderUid)
-              || isGroupAdmin(get(/databases/$(database)/documents/conversations/$(conversationId)).data))
+              || isGroupAdmin(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
+              || isAdmin())
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'content', 'editedAt', 'deletedForAll', 'sharedResource', 'attachments', 'poll'
               ]))
@@ -629,10 +649,11 @@ service cloud.firestore {
         allow delete: if isValidId(conversationId)
           && isValidId(messageId)
           && isAuthenticatedUser()
-          && isConversationMember(conversationId)
+          && (isAdmin() || isConversationMember(conversationId))
           && (
             isOwner(existing().senderUid)
             || isGroupAdmin(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
+            || isAdmin()
             || (('expiresAt' in existing()) && existing().expiresAt <= request.time)
           );
       }

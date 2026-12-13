@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "cap:sync": "npm run build && npx cap sync android",
     "apk:debug": "npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",
-    "windows:build": "node windows/build.cjs"
+    "windows:build": "node windows/build.cjs",
+    "admin:build": "node admin-desktop/windows/build.cjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",
