@@ -87,10 +87,10 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
   }, {
     "url": "index.html",
-    "revision": "160b7c92a7bc5e51d7598b05dc1360d9"
+    "revision": "3e4a91675febe215377ed518dc7ac979"
   }, {
     "url": "icon.svg",
-    "revision": "138130c2cced4b00a57d6edba0fef8fc"
+    "revision": "59c59005537060593ddc3bfe68531a7f"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "0556cee537592ca4865b444d818e66df"
@@ -140,13 +140,13 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-B_dfWLHp.js",
     "revision": null
   }, {
-    "url": "assets/index.es-NHbhkQL7.js",
+    "url": "assets/index.es-CUMSvTac.js",
     "revision": null
   }, {
-    "url": "assets/index-D1eWeZ-F.css",
+    "url": "assets/index-Bo2ztP0o.js",
     "revision": null
   }, {
-    "url": "assets/index-BtVxqDnc.js",
+    "url": "assets/index-BSoXYL4d.css",
     "revision": null
   }, {
     "url": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
@@ -378,7 +378,7 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": "0556cee537592ca4865b444d818e66df"
   }, {
     "url": "icon.svg",
-    "revision": "138130c2cced4b00a57d6edba0fef8fc"
+    "revision": "59c59005537060593ddc3bfe68531a7f"
   }, {
     "url": "pwa-192x192.png",
     "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
