@@ -13,8 +13,8 @@
         },
         "accountId": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 32,
+          "minLength": 3,
+          "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "displayName": {
@@ -109,8 +109,8 @@
       "properties": {
         "accountId": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 32,
+          "minLength": 3,
+          "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "uid": {
@@ -183,8 +183,8 @@
         },
         "senderAccountId": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 32,
+          "minLength": 3,
+          "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "senderName": {
@@ -204,8 +204,8 @@
         },
         "receiverAccountId": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 32,
+          "minLength": 3,
+          "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "status": {
@@ -242,8 +242,8 @@
         },
         "friendAccountId": {
           "type": "string",
-          "minLength": 6,
-          "maxLength": 32,
+          "minLength": 3,
+          "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "friendName": {

@@ -131,32 +131,7 @@ public class MainActivity extends BridgeActivity {
         });
 
         Window window = getWindow();
-        WindowCompat.setDecorFitsSystemWindows(window, false);
-
-        View contentRoot = findViewById(android.R.id.content);
-        if (contentRoot != null) {
-            ViewCompat.setOnApplyWindowInsetsListener(contentRoot, (v, windowInsets) -> {
-                Insets sysBars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
-                );
-                Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
-                int bottomPad = Math.max(sysBars.bottom, ime.bottom);
-                v.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad);
-                if (bottomPad != lastBottomInset) {
-                    lastBottomInset = bottomPad;
-                    v.post(() -> {
-                        if (getBridge() != null && getBridge().getWebView() != null) {
-                            getBridge().getWebView().evaluateJavascript(
-                                "window.dispatchEvent(new Event('resize'));",
-                                null
-                            );
-                        }
-                    });
-                }
-                return WindowInsetsCompat.CONSUMED;
-            });
-            ViewCompat.requestApplyInsets(contentRoot);
-        }
+        WindowCompat.setDecorFitsSystemWindows(window, true);
 
         if (getBridge() != null && getBridge().getWebView() != null) {
             WebView webView = getBridge().getWebView();

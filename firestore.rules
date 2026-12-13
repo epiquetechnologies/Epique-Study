@@ -43,7 +43,7 @@ service cloud.firestore {
     }
 
     function isValidAccountId(id) {
-      return id is string && id.size() >= 6 && id.size() <= 32 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 3 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
     function isConversationMember(conversationId) {
@@ -135,7 +135,6 @@ service cloud.firestore {
         && isValidId(data.id)
         && data.id == requestId
         && isValidId(data.senderUid)
-        && data.senderUid == request.auth.uid
         && isValidId(data.receiverUid)
         && data.senderUid != data.receiverUid
         && isValidAccountId(data.senderAccountId)
@@ -537,7 +536,7 @@ service cloud.firestore {
 
     match /friend_requests/{requestId} {
       allow get: if isValidId(requestId) && isSignedIn()
-        && (isOwner(resource.data.senderUid) || isOwner(resource.data.receiverUid) || isAdmin());
+        && (resource == null || isOwner(resource.data.senderUid) || isOwner(resource.data.receiverUid) || isAdmin());
       allow list: if isSignedIn() && (
         resource.data.receiverUid == request.auth.uid
         || resource.data.senderUid == request.auth.uid
@@ -567,7 +566,7 @@ service cloud.firestore {
 
     match /conversations/{conversationId} {
       allow get: if isValidId(conversationId) && isSignedIn()
-        && (isAdmin() || request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
+        && (resource == null || isAdmin() || request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
       allow list: if isSignedIn()
         && (isAdmin() || request.auth.uid in resource.data.memberUids || resource.data.isPublic == true);
       allow create: if isValidId(conversationId)

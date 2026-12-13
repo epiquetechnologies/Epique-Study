@@ -1496,7 +1496,8 @@ export async function sendFriendRequest(
   }
   const cleanTarget = targetAccountId.trim().toUpperCase().slice(0, 32);
   if (!cleanTarget) throw new Error('Please enter a valid Scholar ID.');
-  if (cleanTarget === sender.accountId) {
+  const senderAccId = sender.accountId || generateScholarAccountId(sender.uid);
+  if (cleanTarget === senderAccId || cleanTarget === sender.accountId) {
     throw new Error('You cannot add your own Scholar ID.');
   }
 
@@ -1510,25 +1511,32 @@ export async function sendFriendRequest(
 
   return withDocLock(path, async () => {
     try {
-      const existingReq = await getDoc(doc(db, 'friend_requests', requestId));
-      if (existingReq.exists()) {
-        const exData = existingReq.data();
-        if (exData.status === 'pending') {
-          return { success: true, message: 'Friend request is already pending!' };
+      try {
+        const existingReq = await getDoc(doc(db, 'friend_requests', requestId));
+        if (existingReq.exists()) {
+          const exData = existingReq.data();
+          if (exData.status === 'pending') {
+            return { success: true, message: 'Friend request is already pending!' };
+          }
+          if (exData.status === 'accepted') {
+            return { success: true, message: 'You are already study partners with this scholar!' };
+          }
         }
-        if (exData.status === 'accepted') {
-          return { success: true, message: 'You are already study partners with this scholar!' };
-        }
+      } catch (probeErr) {
+        console.debug('Probe existing friend request returned:', probeErr);
       }
+
+      const senderAccountId = sender.accountId || generateScholarAccountId(sender.uid);
+      const receiverAccountId = targetScholar.accountId || cleanTarget;
 
       await setDoc(doc(db, 'friend_requests', requestId), {
         id: requestId,
         senderUid: sender.uid,
-        senderAccountId: sender.accountId || generateScholarAccountId(sender.uid),
+        senderAccountId,
         senderName: (sender.displayName?.trim() || 'Scholar').slice(0, 80),
         senderAvatarUrl: (sender.avatarUrl || '').slice(0, 150000),
         receiverUid: targetScholar.uid,
-        receiverAccountId: targetScholar.accountId,
+        receiverAccountId,
         status: 'pending',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -1536,7 +1544,7 @@ export async function sendFriendRequest(
 
       return {
         success: true,
-        message: `Friend request sent to ${targetScholar.displayName} (${targetScholar.accountId})!`,
+        message: `Friend request sent to ${targetScholar.displayName} (${receiverAccountId})!`,
       };
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
@@ -1653,18 +1661,36 @@ export async function respondToFriendRequest(
       // 2. If accepted, add friend to my personal roster
       if (accept) {
         const fid = sanitizeId(req.senderUid);
-        const myFriendRef = doc(db, 'users', myProfile.uid, 'friends', fid);
-        await setDoc(myFriendRef, {
-          id: fid,
-          friendUid: fid,
-          friendAccountId: req.senderAccountId,
-          friendName: req.senderName,
-          friendAvatarUrl: (req.senderAvatarUrl || '').slice(0, 150000),
-          friendXp: 0,
-          friendStreak: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const friendDocPath = `users/${myProfile.uid}/friends/${fid}`;
+        try {
+          const myFriendRef = doc(db, 'users', myProfile.uid, 'friends', fid);
+          const friendSnap = await getDoc(myFriendRef);
+          const friendAccountId = req.senderAccountId || generateScholarAccountId(req.senderUid);
+          const friendName = (req.senderName || 'Scholar').trim().slice(0, 80) || 'Scholar';
+          const friendAvatarUrl = (req.senderAvatarUrl || '').slice(0, 150000);
+
+          if (!friendSnap.exists()) {
+            await setDoc(myFriendRef, {
+              id: fid,
+              friendUid: fid,
+              friendAccountId,
+              friendName,
+              friendAvatarUrl,
+              friendXp: 0,
+              friendStreak: 0,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(myFriendRef, {
+              friendName,
+              friendAvatarUrl,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (subErr) {
+          console.warn('Failed to save friend entry locally after accepting:', subErr);
+        }
       }
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);

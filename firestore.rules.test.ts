@@ -101,3 +101,13 @@ test('Verified Epique admin rules allow monitoring users, activities, and messag
   assert.match(rules, /isAdmin\(\) && resource\.data\.ownerId == userId/);
 });
 
+test('Friend requests allow receiver to accept or decline without senderUid mismatch rejection', () => {
+  const match = rules.match(/function isValidFriendRequest\([^)]*\)\s*\{([\s\S]*?)\}/);
+  assert.ok(match, 'isValidFriendRequest function should exist');
+  assert.ok(!match[1].includes('data.senderUid == request.auth.uid'), 'isValidFriendRequest should not require senderUid to equal auth.uid');
+  assert.match(rules, /allow create: if isValidId\(requestId\)[\s\S]*?incoming\(\)\.senderUid == request\.auth\.uid/);
+  assert.match(rules, /allow update: if isValidId\(requestId\)[\s\S]*?isOwner\(existing\(\)\.receiverUid\) \|\| isOwner\(existing\(\)\.senderUid\)/);
+});
+
+
+
