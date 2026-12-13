@@ -248,7 +248,18 @@ export async function getAllConversationsOffline(): Promise<Conversation[]> {
     return await new Promise((resolve) => {
       const tx = db.transaction(STORES.CONVERSATIONS, 'readonly');
       const req = tx.objectStore(STORES.CONVERSATIONS).getAll();
-      req.onsuccess = () => resolve((req.result as Conversation[]) || []);
+      req.onsuccess = () => {
+        const all = (req.result as Conversation[]) || [];
+        const clean: Conversation[] = [];
+        for (const c of all) {
+          if ((c.name || '').trim().toLowerCase().includes('pure sciences community')) {
+            deleteConversationOffline(c.id).catch(() => {});
+            continue;
+          }
+          clean.push(c);
+        }
+        resolve(clean);
+      };
       req.onerror = () => resolve([]);
     });
   } catch {

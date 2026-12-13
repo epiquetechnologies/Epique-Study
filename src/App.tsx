@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Bell,
   Home,
@@ -16,17 +16,23 @@ import {
 } from 'lucide-react';
 import {
   auth,
+  createDirectConversation,
   createHighlightInFirestore,
   createMessageInFirestore,
   deleteCourseInFirestore,
   deleteHighlightInFirestore,
   fetchCourseMessagesFromFirestore,
   fetchUserHighlightsFromFirestore,
+  respondToFriendRequest,
+  signInWithEmailPassword,
   signInWithGoogle,
   signOutFirebase,
+  signUpWithEmailPassword,
+  subscribeIncomingFriendRequests,
   subscribeLeaderboard,
+  subscribeOutgoingFriendRequests,
   subscribeUserCourses,
-  subscribeUserInbox,
+  subscribeUserFriends,
   syncLeaderboardInFirestore,
   testFirestoreConnection,
   updateCourseMetadataInFirestore,
@@ -46,12 +52,15 @@ import type {
   AppSettings,
   ChatAttachment,
   Course,
+  FriendEntry,
+  FriendRequest,
   HighlightColor,
   HighlightNote,
   KeywordDefinition,
   LeaderboardEntry,
   NavSection,
   ReferenceImage,
+  ScholarDirectoryEntry,
   SharedStudyResource,
   StudyMessage,
   StudyWidget,
@@ -63,6 +72,7 @@ import {
   computeUpdatedStreak,
   computeXpGain,
   getEffectiveStreakDays,
+  mergeDailyXpHistory,
   mergeWeeklyStudyDays,
 } from './utils/analytics';
 import { isImageAvatar } from './utils/avatar';
@@ -91,6 +101,7 @@ import {
 import { apiUrl, isNativeStandaloneApp } from './utils/api';
 import { nativeTutorRequest } from './utils/mobileServices';
 import { AnalyticsProfileView } from './components/AnalyticsProfileView';
+import { AuthModal, type EmailSignupDetails } from './components/AuthModal';
 import { BetaAccessGate } from './components/BetaAccessGate';
 import { BrandLogo } from './components/BrandLogo';
 import { CommunityView } from './components/CommunityView';
@@ -100,6 +111,7 @@ import { HomeView } from './components/HomeView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ProfileEditModal } from './components/ProfileEditModal';
+import { ScholarProfileModal } from './components/ScholarProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareResourceModal } from './components/ShareResourceModal';
 import { TutorStudioView } from './components/TutorStudioView';
@@ -228,6 +240,14 @@ export default function App() {
   const [shareModalResource, setShareModalResource] = useState<SharedStudyResource | null>(null);
   const [profileEditOpen, setProfileEditOpen] = useState(false);
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'signin' | 'signup'>('signin');
+  const [authModalSubtitle, setAuthModalSubtitle] = useState<string | undefined>(undefined);
+  const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequest[]>([]);
+  const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequest[]>([]);
+  const [friends, setFriends] = useState<FriendEntry[]>([]);
+  const [selectedScholar, setSelectedScholar] = useState<ScholarDirectoryEntry | null>(null);
+  const [communityTargetConvId, setCommunityTargetConvId] = useState<string | null>(null);
 
   const touchStartRef = useRef<{ x: number; y: number; insideBoard: boolean } | null>(null);
   const solvedWidgetIdsRef = useRef<Set<string>>(new Set());
@@ -236,6 +256,13 @@ export default function App() {
   const settingsRef = useRef<AppSettings>(settings);
   const betaTokenRef = useRef<string>(betaToken);
   const betaCodeHashRef = useRef<string>(betaCodeHash);
+  const pendingSignupProfileRef = useRef<{
+    displayName: string;
+    gradeLevel: string;
+    targetExam: SyllabusBoard;
+    betaToken?: string;
+    betaCodeHash?: string;
+  } | null>(null);
 
   useEffect(() => {
     betaTokenRef.current = betaToken;
@@ -308,6 +335,14 @@ export default function App() {
   // Android Native Hardware Back Button Handler
   useEffect(() => {
     window.__epiqueHandleAndroidBack = () => {
+      if (selectedScholar) {
+        setSelectedScholar(null);
+        return true;
+      }
+      if (authModalOpen) {
+        setAuthModalOpen(false);
+        return true;
+      }
       if (settingsOpen) {
         setSettingsOpen(false);
         return true;
@@ -336,7 +371,7 @@ export default function App() {
     return () => {
       window.__epiqueHandleAndroidBack = null;
     };
-  }, [settingsOpen, profileEditOpen, shareModalResource, mobileChatOpen, section]);
+  }, [selectedScholar, authModalOpen, settingsOpen, profileEditOpen, shareModalResource, mobileChatOpen, section]);
 
   // Hydrate offline IndexedDB & settings silently on startup
   useEffect(() => {
@@ -479,6 +514,7 @@ export default function App() {
           prompt,
           subject: context?.subject || 'General',
           syllabus: context?.syllabus || settingsRef.current.syllabus,
+          gradeLevel: profileRef.current.gradeLevel,
           toneRatio: settingsRef.current.toneRatio ?? 35,
           autoDrawDiagrams: false,
           boardUsageRatio: 0,
@@ -501,6 +537,7 @@ export default function App() {
           prompt,
           subject: context?.subject || 'General',
           syllabus: context?.syllabus || settingsRef.current.syllabus,
+          gradeLevel: profileRef.current.gradeLevel,
           toneRatio: settingsRef.current.toneRatio ?? 35,
           aiReliabilityMode: settingsRef.current.aiReliabilityMode || 'adaptive',
           autoDrawDiagrams: false,
@@ -569,10 +606,18 @@ export default function App() {
       const currentProfile = profileRef.current;
       const currentSettings = settingsRef.current;
       const currentCourses = coursesRef.current;
+      const pendingSignup = pendingSignupProfileRef.current;
+      pendingSignupProfileRef.current = null;
+
       const isDifferentUser = currentProfile.uid !== fbUser.uid;
       const guestCarryover = currentProfile.isGuest || !isDifferentUser;
 
-      const hasLocalActivation = Boolean(betaTokenRef.current || betaCodeHashRef.current);
+      const hasLocalActivation = Boolean(
+        pendingSignup?.betaToken ||
+          pendingSignup?.betaCodeHash ||
+          betaTokenRef.current ||
+          betaCodeHashRef.current,
+      );
       const effectiveCurrentStreak = getEffectiveStreakDays(
         currentProfile.streakDays,
         currentProfile.lastStreakDate,
@@ -582,25 +627,34 @@ export default function App() {
         : undefined;
       const candidateProfile: UserProfile = {
         uid: fbUser.uid,
+        email: fbUser.email || undefined,
         accountId: !isDifferentUser ? currentProfile.accountId : undefined,
         displayName:
-          !isDifferentUser && currentProfile.displayName?.trim()
+          pendingSignup?.displayName?.trim() ||
+          (!isDifferentUser && currentProfile.displayName?.trim()
             ? currentProfile.displayName
-            : fbUser.displayName || fbUser.email?.split('@')[0] || 'Scholar',
+            : fbUser.displayName || fbUser.email?.split('@')[0] || 'Scholar'),
         avatarUrl: !isDifferentUser
           ? customAvatar || fbUser.photoURL || undefined
           : fbUser.photoURL || undefined,
         bio: guestCarryover ? currentProfile.bio : undefined,
-        targetExam: guestCarryover ? currentProfile.targetExam : undefined,
+        gradeLevel:
+          pendingSignup?.gradeLevel?.trim() ||
+          (guestCarryover ? currentProfile.gradeLevel : undefined),
+        targetExam:
+          pendingSignup?.targetExam ||
+          (guestCarryover ? currentProfile.targetExam : undefined),
         interests: guestCarryover ? currentProfile.interests : undefined,
         themePreference: currentSettings.theme,
         xp: guestCarryover ? currentProfile.xp : 0,
+        dailyXpHistory: guestCarryover ? currentProfile.dailyXpHistory : undefined,
         streakDays: guestCarryover ? effectiveCurrentStreak : 0,
         lastStreakDate: guestCarryover ? currentProfile.lastStreakDate : undefined,
         weeklyStudyDays: guestCarryover ? currentProfile.weeklyStudyDays : undefined,
         studyMinutes: guestCarryover ? currentProfile.studyMinutes : 0,
         betaUnlocked: Boolean(currentProfile.betaUnlocked || hasLocalActivation),
-        betaCodeHash: betaCodeHashRef.current || currentProfile.betaCodeHash,
+        betaCodeHash:
+          pendingSignup?.betaCodeHash || betaCodeHashRef.current || currentProfile.betaCodeHash,
         isGuest: false,
         createdAt: currentProfile.createdAt || Date.now(),
         updatedAt: Date.now(),
@@ -608,7 +662,7 @@ export default function App() {
 
       try {
         const syncedProfile = await upsertUserProfileInFirestore(candidateProfile, {
-          preserveHighestMetrics: true,
+          preserveHighestMetrics: !pendingSignup,
         });
         const effectiveSynced: UserProfile = {
           ...syncedProfile,
@@ -659,6 +713,36 @@ export default function App() {
     });
     return unsubAuth;
   }, []);
+
+  // Live friend requests & friends list subscriptions
+  useEffect(() => {
+    if (!authReady || profile.isGuest || !profile.uid) {
+      setIncomingFriendRequests([]);
+      setOutgoingFriendRequests([]);
+      setFriends([]);
+      return;
+    }
+    const unsubIn = subscribeIncomingFriendRequests(
+      profile.uid,
+      (reqs) => setIncomingFriendRequests(reqs),
+      (err) => console.warn('Incoming friend requests warning:', err.message),
+    );
+    const unsubOut = subscribeOutgoingFriendRequests(
+      profile.uid,
+      (reqs) => setOutgoingFriendRequests(reqs),
+      (err) => console.warn('Outgoing friend requests warning:', err.message),
+    );
+    const unsubFriends = subscribeUserFriends(
+      profile.uid,
+      (list) => setFriends(list),
+      (err) => console.warn('Friends sync warning:', err.message),
+    );
+    return () => {
+      unsubIn();
+      unsubOut();
+      unsubFriends();
+    };
+  }, [authReady, profile.isGuest, profile.uid]);
 
   // World Leaderboard live subscription for ALL users once Firebase is ready
   useEffect(() => {
@@ -939,11 +1023,14 @@ export default function App() {
   const recordStudyActivity = useCallback(
     (xpDelta: number, minutesDelta: number, subjectName?: string) => {
       const prev = profileRef.current;
+      const safeXpDelta = Math.max(0, Math.round(xpDelta));
       const streakUpdate = computeUpdatedStreak(prev.streakDays, prev.lastStreakDate);
       const updatedWeek = mergeWeeklyStudyDays(prev.weeklyStudyDays);
+      const updatedDailyXp = mergeDailyXpHistory(prev.dailyXpHistory, safeXpDelta);
       const next: UserProfile = {
         ...prev,
-        xp: prev.xp + Math.max(0, Math.round(xpDelta)),
+        xp: prev.xp + safeXpDelta,
+        dailyXpHistory: updatedDailyXp,
         streakDays: streakUpdate.streakDays,
         lastStreakDate: streakUpdate.lastStreakDate,
         weeklyStudyDays: updatedWeek,
@@ -957,6 +1044,7 @@ export default function App() {
       if (!next.isGuest) {
         updateUserProfileFields(next.uid, {
           xp: next.xp,
+          dailyXpHistory: next.dailyXpHistory,
           streakDays: next.streakDays,
           lastStreakDate: next.lastStreakDate,
           weeklyStudyDays: next.weeklyStudyDays,
@@ -1042,6 +1130,7 @@ export default function App() {
         courseTitle: course.title,
         subject: course.subject,
         syllabus: course.syllabus || settings.syllabus,
+        gradeLevel: profileRef.current.gradeLevel,
         history: historyMsgs.slice(-4).map((m) => ({
           role: m.role,
           content: m.content.slice(0, 450),
@@ -1327,14 +1416,38 @@ export default function App() {
     try {
       await signInWithGoogle();
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
+      setAuthError(msg);
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  };
+
+  const handleOpenAuth = useCallback((tab: 'signin' | 'signup' = 'signin', subtitle?: string) => {
+    setAuthError(null);
+    setAuthModalTab(tab);
+    setAuthModalSubtitle(subtitle);
+    setAuthModalOpen(true);
+  }, []);
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    setAuthError(null);
+    try {
+      await signInWithEmailPassword(email, password);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Email Sign-In failed.';
+      setAuthError(msg);
+      throw err instanceof Error ? err : new Error(msg);
     }
   };
 
   const handleSignOut = async () => {
     await signOutFirebase();
     const guest = createDefaultGuestProfile();
+    profileRef.current = guest;
     setProfile(guest);
+    setIncomingFriendRequests([]);
+    setOutgoingFriendRequests([]);
+    setFriends([]);
     saveLocalProfileSnapshot(guest);
   };
 
@@ -1428,6 +1541,39 @@ export default function App() {
     [],
   );
 
+  const handleEmailSignUp = useCallback(
+    async (details: EmailSignupDetails) => {
+      setAuthError(null);
+      pendingSignupProfileRef.current = {
+        displayName: details.displayName,
+        gradeLevel: details.gradeLevel,
+        targetExam: details.targetExam,
+        betaToken: details.betaActivation?.betaToken,
+        betaCodeHash: details.betaActivation?.codeHash,
+      };
+      if (details.betaActivation) {
+        handleRedeemSuccess(details.betaActivation);
+      }
+      try {
+        await signUpWithEmailPassword(details.email, details.password, details.displayName);
+      } catch (err) {
+        pendingSignupProfileRef.current = null;
+        const msg = err instanceof Error ? err.message : 'Account creation failed.';
+        setAuthError(msg);
+        throw err instanceof Error ? err : new Error(msg);
+      }
+    },
+    [handleRedeemSuccess],
+  );
+
+  const handleRespondFriendRequest = useCallback(
+    async (req: FriendRequest, accept: boolean) => {
+      await respondToFriendRequest(req, accept, profileRef.current);
+    },
+    [],
+  );
+
+  const pendingRequestsCount = incomingFriendRequests.length;
   const hideMobileDock = section === 'studio' || (section === 'community' && mobileChatOpen);
 
   return (
@@ -1497,20 +1643,30 @@ export default function App() {
                             className="absolute inset-0 rounded-full bg-[#141416] dark:bg-white shadow-xs"
                           />
                         )}
-                        <span className="relative z-10 lg:hidden">{item.tabletLabel}</span>
-                        <span className="relative z-10 hidden lg:inline">{item.label}</span>
+                        <span className="relative z-10 inline-flex items-center gap-1.5">
+                          <span className="lg:hidden">{item.tabletLabel}</span>
+                          <span className="hidden lg:inline">{item.label}</span>
+                          {item.id === 'profile' && pendingRequestsCount > 0 && (
+                            <span
+                              className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold font-digits inline-flex items-center justify-center leading-none"
+                              aria-label={`${pendingRequestsCount} pending friend requests`}
+                            >
+                              {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
+                            </span>
+                          )}
+                        </span>
                       </button>
                     );
                   })}
                 </nav>
 
-                {/* Compact Actions: Google Sign-In, Theme Toggle, Settings */}
+                {/* Compact Actions: Platform-Aware Sign-In, Theme Toggle, Settings */}
                 <div className="flex items-center gap-1 lg:gap-2 shrink-0">
                   {profile.isGuest && (
                     <button
                       type="button"
-                      onClick={handleSignInGoogle}
-                      aria-label="Sign in with Google"
+                      onClick={() => handleOpenAuth('signin')}
+                      aria-label="Sign in or create account"
                       className="inline-flex items-center gap-1 lg:gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-2.5 lg:px-3 py-1.5 text-[11px] lg:text-xs font-semibold shadow-xs hover:opacity-90 transition-opacity whitespace-nowrap"
                     >
                       <LogIn className="w-3.5 h-3.5 shrink-0" />
@@ -1626,13 +1782,19 @@ export default function App() {
                 : 'flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-1 md:pt-3'
           }
         >
-          <div
-            className={
-              section === 'studio' || section === 'community'
-                ? 'flex-1 min-h-0 h-full flex flex-col'
-                : undefined
-            }
-          >
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={section}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className={
+                section === 'studio' || section === 'community'
+                  ? 'flex-1 min-h-0 h-full flex flex-col'
+                  : undefined
+              }
+            >
               {section === 'home' && (
                 <HomeView
                   courses={courses}
@@ -1695,7 +1857,9 @@ export default function App() {
                   onAskAi={handleCommunityAiQuery}
                   onOpenShareModal={(res) => setShareModalResource(res)}
                   onOpenProfileEdit={() => setProfileEditOpen(true)}
-                  onSignInGoogle={handleSignInGoogle}
+                  onSignInGoogle={() => handleOpenAuth('signin')}
+                  onSelectScholar={(scholar) => setSelectedScholar(scholar)}
+                  externalConvId={communityTargetConvId}
                   onMobileChatFocusChange={setMobileChatOpen}
                 />
               )}
@@ -1705,7 +1869,8 @@ export default function App() {
                   entries={combinedLeaderboard}
                   currentUid={profile.uid}
                   isGuest={profile.isGuest}
-                  onSignInGoogle={handleSignInGoogle}
+                  onOpenAuth={() => handleOpenAuth('signin')}
+                  onSelectScholar={(scholar) => setSelectedScholar(scholar)}
                   hasRemoteEntries={hasRemoteLeaderboard}
                 />
               )}
@@ -1715,10 +1880,13 @@ export default function App() {
                   profile={profile}
                   courses={courses}
                   highlights={highlights}
-                  onSignInGoogle={handleSignInGoogle}
+                  friends={friends}
+                  incomingRequests={incomingFriendRequests}
+                  onRespondRequest={handleRespondFriendRequest}
+                  onSelectScholar={(scholar) => setSelectedScholar(scholar)}
+                  onOpenAuth={() => handleOpenAuth('signin')}
                   onSignOut={handleSignOut}
                   onDeleteHighlight={handleDeleteHighlight}
-                  onSelectCourse={handleSelectCourse}
                   onCacheAllOffline={async () => {
                     const updated = courses.map((c) => ({ ...c, offlineCached: true }));
                     setCourses(updated);
@@ -1738,7 +1906,8 @@ export default function App() {
                   onOpenProfileEdit={() => setProfileEditOpen(true)}
                 />
               )}
-          </div>
+            </motion.div>
+          </AnimatePresence>
         </main>
 
         {/* Minimalist Compact Desktop Footer */}
@@ -1823,7 +1992,17 @@ export default function App() {
                           className="absolute inset-0 rounded-full bg-[#141416] dark:bg-white shadow-xs"
                         />
                       )}
-                      <Icon className="relative z-10 w-[15px] h-[15px] shrink-0" />
+                      <span className="relative z-10 inline-flex items-center justify-center">
+                        <Icon className="w-[15px] h-[15px] shrink-0" />
+                        {id === 'profile' && pendingRequestsCount > 0 && (
+                          <span
+                            className="absolute -top-1.5 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[8px] font-bold font-digits inline-flex items-center justify-center leading-none"
+                            aria-label={`${pendingRequestsCount} pending friend requests`}
+                          >
+                            {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
+                          </span>
+                        )}
+                      </span>
                       {active && (
                         <span className="relative z-10 text-[10px] font-semibold leading-none tracking-tight whitespace-nowrap">
                           {label}
@@ -1870,6 +2049,43 @@ export default function App() {
           }}
         />
 
+        <AuthModal
+          isOpen={authModalOpen}
+          onClose={() => setAuthModalOpen(false)}
+          betaUnlocked={isBetaActivated}
+          onSignInGoogle={handleSignInGoogle}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          initialTab={authModalTab}
+          subtitle={authModalSubtitle}
+        />
+
+        <ScholarProfileModal
+          scholar={selectedScholar}
+          isOpen={Boolean(selectedScholar)}
+          onClose={() => setSelectedScholar(null)}
+          currentUser={profile}
+          friends={friends}
+          incomingRequests={incomingFriendRequests}
+          outgoingRequests={outgoingFriendRequests}
+          onRespondRequest={handleRespondFriendRequest}
+          onOpenAuth={() => handleOpenAuth('signin')}
+          onStartChat={async (scholar) => {
+            try {
+              const cid = await createDirectConversation(profileRef.current, {
+                uid: scholar.uid,
+                accountId: scholar.accountId,
+                displayName: scholar.displayName,
+                avatarUrl: scholar.avatarUrl,
+              });
+              setCommunityTargetConvId(cid);
+              setSection('community');
+            } catch {
+              // ignore chat initiation error
+            }
+          }}
+        />
+
         {gateMode && (
           <BetaAccessGate
             mode={gateMode}
@@ -1883,6 +2099,8 @@ export default function App() {
             }
             onRedeemSuccess={handleRedeemSuccess}
             onSignInGoogle={handleSignInGoogle}
+            onEmailSignIn={handleEmailSignIn}
+            onEmailSignUp={handleEmailSignUp}
           />
         )}
 

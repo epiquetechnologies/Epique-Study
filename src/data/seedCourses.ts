@@ -4,7 +4,7 @@ import { ZIMSEC_COURSES, ZIMSEC_SEED_MESSAGES } from './zimsecCourses';
 
 import { SELF_HOSTED_SUBJECT_COVERS } from './subjectArtwork';
 
-export const HERO_ARTWORK = '/assets/images/hero_study_atelier_1796658630790.jpg';
+export const HERO_ARTWORK = '/assets/images/hero_study_studio_1797153742131.jpg';
 
 const now = Date.now();
 const day = 1000 * 60 * 60 * 24;

@@ -11,6 +11,7 @@ import {
 import type { SyllabusBoard, UserProfile } from '../types/study';
 import { generateScholarAccountId, updateUserProfileFields } from '../firebase';
 import { compressProfilePhoto, isImageAvatar } from '../utils/avatar';
+import { GradeLevelSelector } from './GradeLevelSelector';
 
 interface ProfileEditModalProps {
   currentUser: UserProfile;
@@ -55,6 +56,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   onProfileUpdated,
 }) => {
   const [displayName, setDisplayName] = useState(currentUser.displayName || '');
+  const [gradeLevel, setGradeLevel] = useState(currentUser.gradeLevel || '');
   const [bio, setBio] = useState(currentUser.bio || '');
   const [targetExam, setTargetExam] = useState<SyllabusBoard>(
     currentUser.targetExam || 'ZIMSEC',
@@ -71,6 +73,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     setDisplayName(currentUser.displayName || '');
+    setGradeLevel(currentUser.gradeLevel || '');
     setBio(currentUser.bio || '');
     setTargetExam(currentUser.targetExam || 'ZIMSEC');
     setInterests(Array.isArray(currentUser.interests) ? currentUser.interests : []);
@@ -118,6 +121,7 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
     try {
       const updates: Partial<UserProfile> = {
         displayName: displayName.trim().slice(0, 80),
+        gradeLevel: gradeLevel.trim().slice(0, 60),
         bio: bio.trim().slice(0, 300),
         targetExam,
         interests: interests.slice(0, 10),
@@ -253,6 +257,8 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
               className="w-full px-3.5 py-2.5 rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] text-xs text-neutral-950 dark:text-white focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
             />
           </div>
+
+          <GradeLevelSelector value={gradeLevel} onChange={setGradeLevel} compact />
 
           {/* Target Examination Syllabus */}
           <div>

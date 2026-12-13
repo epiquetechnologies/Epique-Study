@@ -238,6 +238,7 @@ export function buildTutorTextPrompt(opts: {
   courseTitle?: string;
   subject: string;
   syllabus: string;
+  gradeLevel?: string;
   resolvedBoardRatio: number;
   historySummary?: string;
   attachmentTextSnippets?: string[];
@@ -256,8 +257,13 @@ export function buildTutorTextPrompt(opts: {
     ? `MODE: TEST / ASSESSMENT GENERATION — Create ONE "quiz_test" widget containing EXACTLY ${testInfo.requestedCount} varied, syllabus-rigorous questions (with 4 realistic options A-D, varied correctIndex 0..3, and a concise explanation for each). Keep replyMarkdown concise (2-4 sentences) so all ${testInfo.requestedCount} questions complete cleanly without JSON truncation.`
     : `MODE: DEEP TEACHING — Provide a thorough, detailed, crystal-clear explanation (principles, step-by-step derivation/mechanism, worked example, and exam tips). Do NOT attach a quiz or force a closing question unless the student asked for practice or an interactive check genuinely helps.`;
 
+  const gradeLine =
+    typeof opts.gradeLevel === 'string' && opts.gradeLevel.trim()
+      ? ` · Level / Class: ${opts.gradeLevel.trim()}`
+      : '';
+
   return [
-    `Session: ${opts.courseTitle || 'New Session'} (Subject hint: ${opts.subject}) · Syllabus: ${opts.syllabus}`,
+    `Session: ${opts.courseTitle || 'New Session'} (Subject hint: ${opts.subject}) · Syllabus: ${opts.syllabus}${gradeLine}`,
     modeDirective,
     boardPromptLine,
     opts.historySummary ? `Recent context:\n${opts.historySummary}` : '',

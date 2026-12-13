@@ -87,13 +87,46 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": "a7445fb01c64fbf8b860c8511ee21dc8"
   }, {
     "url": "index.html",
-    "revision": "cbd6a7fa1cb0d2c27c6917b5c164837b"
+    "revision": "160b7c92a7bc5e51d7598b05dc1360d9"
   }, {
     "url": "icon.svg",
     "revision": "138130c2cced4b00a57d6edba0fef8fc"
   }, {
     "url": "apple-touch-icon.png",
     "revision": "0556cee537592ca4865b444d818e66df"
+  }, {
+    "url": "fonts/plus-jakarta-sans-700.woff2",
+    "revision": "7660bd9909fb097989b19471a75f1b7a"
+  }, {
+    "url": "fonts/plus-jakarta-sans-600.woff2",
+    "revision": "7660bd9909fb097989b19471a75f1b7a"
+  }, {
+    "url": "fonts/plus-jakarta-sans-500.woff2",
+    "revision": "7660bd9909fb097989b19471a75f1b7a"
+  }, {
+    "url": "fonts/plus-jakarta-sans-400.woff2",
+    "revision": "7660bd9909fb097989b19471a75f1b7a"
+  }, {
+    "url": "fonts/outfit-800.woff2",
+    "revision": "fdf9c509a8095ffa556117f486a94a8d"
+  }, {
+    "url": "fonts/outfit-700.woff2",
+    "revision": "fdf9c509a8095ffa556117f486a94a8d"
+  }, {
+    "url": "fonts/outfit-600.woff2",
+    "revision": "fdf9c509a8095ffa556117f486a94a8d"
+  }, {
+    "url": "fonts/outfit-500.woff2",
+    "revision": "fdf9c509a8095ffa556117f486a94a8d"
+  }, {
+    "url": "fonts/local-fonts.css",
+    "revision": "7b30be8ad66d9bca38854a85ca95b278"
+  }, {
+    "url": "fonts/jetbrains-mono-500.woff2",
+    "revision": "b636a65da4f00129f08c7df6e5dd75ac"
+  }, {
+    "url": "fonts/jetbrains-mono-400.woff2",
+    "revision": "b636a65da4f00129f08c7df6e5dd75ac"
   }, {
     "url": "fonts/Lora-Regular.ttf",
     "revision": "893d31492f14f8e1d567a557ba2898f7"
@@ -107,16 +140,13 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "url": "assets/purify.es-B_dfWLHp.js",
     "revision": null
   }, {
-    "url": "assets/index.es-C4yahZdx.js",
+    "url": "assets/index.es-NHbhkQL7.js",
     "revision": null
   }, {
-    "url": "assets/index-DZjQov3a.css",
+    "url": "assets/index-D1eWeZ-F.css",
     "revision": null
   }, {
-    "url": "assets/index-4sHRYH47.js",
-    "revision": null
-  }, {
-    "url": "assets/html2canvas-Dt8xz92O.js",
+    "url": "assets/index-BtVxqDnc.js",
     "revision": null
   }, {
     "url": "assets/KaTeX_Typewriter-Regular-D3Ib7_Hf.ttf",
@@ -324,6 +354,9 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "assets/images/leaderboard_podium_minimal_1796665373827.jpg",
+    "revision": null
+  }, {
+    "url": "assets/images/hero_study_studio_1797153742131.jpg",
     "revision": null
   }, {
     "url": "assets/images/hero_study_atelier_1796658630790.jpg",

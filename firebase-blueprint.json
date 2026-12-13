@@ -30,6 +30,10 @@
           "type": "string",
           "maxLength": 300
         },
+        "gradeLevel": {
+          "type": "string",
+          "maxLength": 60
+        },
         "targetExam": {
           "type": "string",
           "enum": ["ZIMSEC", "Cambridge IGCSE", "IB Diploma", "General"]
@@ -51,6 +55,10 @@
         },
         "xp": {
           "type": "number"
+        },
+        "dailyXpHistory": {
+          "type": "object",
+          "description": "Map of YYYY-MM-DD local dates to XP earned on that day"
         },
         "streakDays": {
           "type": "number"
@@ -123,6 +131,10 @@
         "bio": {
           "type": "string",
           "maxLength": 300
+        },
+        "gradeLevel": {
+          "type": "string",
+          "maxLength": 60
         },
         "targetExam": {
           "type": "string",
@@ -382,7 +394,11 @@
         },
         "attachments": {
           "type": "array",
-          "description": "Attached images, voice notes, or documents"
+          "description": "Attached images, voice notes, videos, or documents"
+        },
+        "poll": {
+          "type": "object",
+          "description": "Interactive poll attached to a conversation message"
         },
         "replyTo": {
           "type": "object",
@@ -395,6 +411,10 @@
         "starredBy": {
           "type": "array",
           "description": "UIDs of members who starred this message"
+        },
+        "deletedFor": {
+          "type": "array",
+          "description": "UIDs of members who deleted this message only for themselves"
         },
         "editedAt": {
           "type": "number"

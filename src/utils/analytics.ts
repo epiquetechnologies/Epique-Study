@@ -261,3 +261,69 @@ export function getCurrentWeekActivity(
   });
 }
 
+export interface DailyXpPoint {
+  dateKey: string;
+  dayLabel: string;
+  earnedXp: number;
+  isToday: boolean;
+}
+
+/**
+ * Adds earned XP into the current local calendar day bucket and retains
+ * the 30 most recent days so daily XP curves accurately rise and fall.
+ */
+export function mergeDailyXpHistory(
+  prevHistory: Record<string, number> | undefined,
+  xpDelta: number,
+  nowMs: number = Date.now(),
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  if (prevHistory && typeof prevHistory === 'object') {
+    for (const [k, v] of Object.entries(prevHistory)) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        next[k] = Math.round(v);
+      }
+    }
+  }
+  const todayKey = getLocalDateKey(nowMs);
+  const safeDelta = Math.max(0, Math.round(xpDelta || 0));
+  next[todayKey] = (next[todayKey] ?? 0) + safeDelta;
+
+  const sortedKeys = Object.keys(next).sort();
+  if (sortedKeys.length > 30) {
+    for (const oldKey of sortedKeys.slice(0, sortedKeys.length - 30)) {
+      delete next[oldKey];
+    }
+  }
+  return next;
+}
+
+/**
+ * Produces a 7-day (or N-day) series of actual daily earned XP up to today,
+ * allowing the graph to slope upward or downward day by day.
+ */
+export function computeDailyXpSeries(
+  history: Record<string, number> | undefined,
+  nowMs: number = Date.now(),
+  days: number = 7,
+): DailyXpPoint[] {
+  const safeDays = Math.max(2, Math.min(30, Math.round(days)));
+  const anchor = new Date(nowMs);
+  const shortDayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const points: DailyXpPoint[] = [];
+
+  for (let offset = safeDays - 1; offset >= 0; offset--) {
+    const d = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - offset);
+    const dateKey = getLocalDateKey(d.getTime());
+    const isToday = offset === 0;
+    const earnedRaw = history && typeof history[dateKey] === 'number' ? history[dateKey] : 0;
+    points.push({
+      dateKey,
+      dayLabel: isToday ? 'Today' : shortDayNames[d.getDay()],
+      earnedXp: Math.max(0, Math.round(Number.isFinite(earnedRaw) ? earnedRaw : 0)),
+      isToday,
+    });
+  }
+
+  return points;
+}

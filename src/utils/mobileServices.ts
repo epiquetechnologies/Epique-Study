@@ -257,6 +257,7 @@ export interface NativeTutorRequestInput {
   subject?: string;
   courseSubject?: string;
   syllabus?: string;
+  gradeLevel?: string;
   history?: Array<{ role?: string; content?: string }>;
   whiteboardImageBase64?: string;
   attachments?: Array<{
@@ -348,6 +349,7 @@ export async function nativeTutorRequest(
     courseTitle: input.courseTitle,
     subject: resolvedSubject,
     syllabus: resolvedSyllabus,
+    gradeLevel: input.gradeLevel,
     resolvedBoardRatio,
     historySummary,
     attachmentTextSnippets,

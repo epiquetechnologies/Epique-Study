@@ -14,10 +14,10 @@
   body,
   #root {
     height: 100%;
+    font-family: var(--font-sans) !important;
   }
 
   html {
-    font-family: var(--font-sans);
     scroll-behavior: smooth;
     overflow-x: clip;
     -ms-overflow-style: none;
@@ -38,6 +38,10 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  :where(button, a, input, select, textarea):not(.font-digits):not(.font-code-mono):not(.font-serif-prose) {
+    font-family: var(--font-sans) !important;
+  }
+
   button,
   a,
   input,
@@ -45,32 +49,48 @@
   textarea {
     touch-action: manipulation;
   }
+
+  button:not(:disabled):not(.no-press-scale),
+  [role="button"]:not([aria-disabled="true"]):not(.no-press-scale) {
+    transition:
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 180ms ease,
+      border-color 180ms ease,
+      color 180ms ease,
+      box-shadow 180ms ease,
+      opacity 160ms ease;
+  }
+
+  button:not(:disabled):not(.no-press-scale):active,
+  [role="button"]:not([aria-disabled="true"]):not(.no-press-scale):active {
+    transform: scale(0.968);
+  }
 }
 
 .font-editorial {
-  font-family: var(--font-sans);
+  font-family: var(--font-sans) !important;
   letter-spacing: -0.02em;
 }
 
 .font-serif-prose {
-  font-family: var(--font-serif);
+  font-family: var(--font-serif) !important;
 }
 
 /* Unified UI numbers with aligned tabular numerals */
 .font-mono-tabular,
 .font-tabular {
-  font-family: var(--font-sans);
+  font-family: var(--font-sans) !important;
   font-variant-numeric: tabular-nums;
 }
 
 .font-digits {
-  font-family: var(--font-digits);
+  font-family: var(--font-digits) !important;
   font-variant-numeric: tabular-nums lining-nums;
   letter-spacing: -0.025em;
 }
 
 .font-code-mono {
-  font-family: var(--font-mono);
+  font-family: var(--font-mono) !important;
 }
 
 /* Smooth momentum touch scrolling; apply alpha fog mask on fine pointer desktop screens only to prevent mobile WebView frame drops */

@@ -1,10 +1,13 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   GoogleAuthProvider,
   signInWithCredential,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
   type User,
 } from 'firebase/auth';
 
@@ -27,6 +30,7 @@ declare global {
       getCapabilitiesJson?: () => string;
       setSystemTheme?: (isDark: boolean) => void;
       startDrag?: () => void;
+      startResize?: (dir: string) => void;
       minimize?: () => void;
       toggleMaximize?: () => void;
       close?: () => void;
@@ -44,6 +48,7 @@ declare global {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -68,11 +73,13 @@ import {
   saveFriendsOffline,
   saveInboxNotificationOffline,
 } from './utils/offlineDb';
+import { isNativeAndroid } from './utils/api';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
   Conversation,
   ConversationMemberInfo,
   ConversationMessage,
+  ConversationPoll,
   Course,
   FriendEntry,
   FriendRequest,
@@ -159,7 +166,74 @@ export async function testFirestoreConnection(): Promise<boolean> {
   }
 }
 
+export function formatFirebaseAuthError(err: unknown): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/email-already-in-use') {
+    return 'An account with this email already exists. Try signing in instead.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Please enter a valid email address.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Password should be at least 6 characters long.';
+  }
+  if (
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    code === 'auth/invalid-credential'
+  ) {
+    return 'Incorrect email or password. Please check your details and try again.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many attempts. Please wait a moment before trying again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email & Password sign-in must be enabled in Firebase Console -> Authentication -> Sign-in method.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error while connecting to Firebase. Check your connection and try again.';
+  }
+  return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+}
+
+export async function signUpWithEmailPassword(
+  email: string,
+  password: string,
+  displayName: string,
+): Promise<User> {
+  const cleanEmail = email.trim();
+  const cleanName = (displayName.trim() || cleanEmail.split('@')[0] || 'Scholar').slice(0, 80);
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    if (cleanName && cred.user) {
+      await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+    }
+    return cred.user;
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
+export async function signInWithEmailPassword(
+  email: string,
+  password: string,
+): Promise<User> {
+  const cleanEmail = email.trim();
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    return cred.user;
+  } catch (err) {
+    throw new Error(formatFirebaseAuthError(err));
+  }
+}
+
 export async function signInWithGoogle(): Promise<User> {
+  if (isNativeAndroid()) {
+    throw new Error(
+      'Google Sign-In is unavailable on Android builds. Please sign in with Email & Password.',
+    );
+  }
+
   const hasNativeBridge =
     typeof window !== 'undefined' &&
     Boolean(window.EpiqueAndroid) &&
@@ -181,19 +255,6 @@ export async function signInWithGoogle(): Promise<User> {
         }
         window.__epiqueNativeGoogleCallback = null;
         if (errorMsg || !idToken) {
-          if (errorMsg && errorMsg !== 'Google sign-in was cancelled.') {
-            try {
-              const popupResult = await signInWithPopup(auth, googleProvider);
-              resolve(popupResult.user);
-              return;
-            } catch (popupErr) {
-              const pCode = (popupErr as { code?: string })?.code || '';
-              if (pCode && pCode !== 'auth/popup-closed-by-user' && pCode !== 'auth/cancelled-popup-request') {
-                reject(new Error(errorMsg));
-                return;
-              }
-            }
-          }
           reject(new Error(errorMsg || 'Google sign-in was cancelled.'));
           return;
         }
@@ -207,7 +268,6 @@ export async function signInWithGoogle(): Promise<User> {
       };
 
       try {
-        // Must be called directly on window.EpiqueAndroid (GinJavaBridge requires host receiver)
         window.EpiqueAndroid!.signInWithGoogle!(webClientId);
       } catch (err) {
         if (timeoutId) clearTimeout(timeoutId);
@@ -302,6 +362,20 @@ export function generateScholarAccountId(seed: string): string {
   return `EPQ-${tag}`;
 }
 
+function sanitizeDailyXpHistoryMap(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-45);
+  if (entries.length === 0) return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of entries) {
+    out[k] = Math.round(v as number);
+  }
+  return out;
+}
+
 export async function fetchUserProfileFromFirestore(uid: string): Promise<UserProfile | null> {
   const currentUid = auth.currentUser?.uid;
   if (!currentUid || currentUid !== uid) return null;
@@ -325,12 +399,17 @@ export async function fetchUserProfileFromFirestore(uid: string): Promise<UserPr
       displayName: String(data.displayName ?? 'Scholar'),
       avatarUrl: typeof data.avatarUrl === 'string' && data.avatarUrl ? data.avatarUrl : undefined,
       bio: typeof data.bio === 'string' ? data.bio : undefined,
+      gradeLevel:
+        typeof data.gradeLevel === 'string' && data.gradeLevel.trim()
+          ? data.gradeLevel.trim()
+          : undefined,
       targetExam: typeof data.targetExam === 'string' ? (data.targetExam as SyllabusBoard) : undefined,
       interests: Array.isArray(data.interests) ? data.interests.map(String) : undefined,
       role: isAdminUser ? 'admin' : 'scholar',
       friendCount: Number(data.friendCount ?? 0),
       themePreference: data.themePreference === 'dark' ? 'dark' : 'light',
       xp: Number(data.xp ?? 0),
+      dailyXpHistory: sanitizeDailyXpHistoryMap(data.dailyXpHistory),
       streakDays: Number(data.streakDays ?? 0),
       lastStreakDate: typeof data.lastStreakDate === 'string' ? data.lastStreakDate : undefined,
       weeklyStudyDays: Array.isArray(data.weeklyStudyDays)
@@ -363,6 +442,7 @@ export async function upsertUserProfileInFirestore(
       const safeAvatar = (profile.avatarUrl || '').slice(0, 150000);
       const safeTheme = profile.themePreference === 'dark' ? 'dark' : 'light';
       const safeBio = (profile.bio || '').trim().slice(0, 300);
+      const safeGradeLevel = (profile.gradeLevel || '').trim().slice(0, 60);
       const safeTargetExam = profile.targetExam || 'General';
       const safeInterests = Array.isArray(profile.interests)
         ? profile.interests.slice(0, 12).map((s) => String(s).slice(0, 40))
@@ -372,6 +452,7 @@ export async function upsertUserProfileInFirestore(
       const safeWeeklyStudyDays = Array.isArray(profile.weeklyStudyDays)
         ? profile.weeklyStudyDays.slice(-14).map((d) => String(d).slice(0, 20))
         : [];
+      const safeDailyXpHistory = sanitizeDailyXpHistoryMap(profile.dailyXpHistory);
       const isAdminUser =
         profile.role === 'admin' || auth.currentUser?.email === 'epiquetechnologies@gmail.com';
 
@@ -386,12 +467,14 @@ export async function upsertUserProfileInFirestore(
           displayName: safeName,
           avatarUrl: safeAvatar,
           bio: safeBio || '',
+          ...(safeGradeLevel ? { gradeLevel: safeGradeLevel } : {}),
           targetExam: safeTargetExam,
           interests: safeInterests,
           role: isAdminUser ? 'admin' : 'scholar',
           friendCount: 0,
           themePreference: safeTheme,
           xp,
+          ...(safeDailyXpHistory ? { dailyXpHistory: safeDailyXpHistory } : {}),
           streakDays,
           ...(safeLastStreakDate ? { lastStreakDate: safeLastStreakDate } : {}),
           ...(safeWeeklyStudyDays.length > 0 ? { weeklyStudyDays: safeWeeklyStudyDays } : {}),
@@ -416,6 +499,7 @@ export async function upsertUserProfileInFirestore(
           displayName: safeName,
           avatarUrl: safeAvatar,
           bio: safeBio || '',
+          ...(safeGradeLevel ? { gradeLevel: safeGradeLevel } : {}),
           targetExam: safeTargetExam,
           interests: safeInterests,
           xp,
@@ -432,11 +516,13 @@ export async function upsertUserProfileInFirestore(
           displayName: safeName,
           avatarUrl: safeAvatar || undefined,
           bio: safeBio || undefined,
+          gradeLevel: safeGradeLevel || undefined,
           targetExam: safeTargetExam,
           interests: safeInterests,
           role: isAdminUser ? 'admin' : 'scholar',
           themePreference: safeTheme,
           xp,
+          dailyXpHistory: safeDailyXpHistory,
           streakDays,
           lastStreakDate: safeLastStreakDate || undefined,
           weeklyStudyDays: safeWeeklyStudyDays,
@@ -480,6 +566,17 @@ export async function upsertUserProfileInFirestore(
         .sort()
         .slice(-14);
 
+      const exDailyXp = sanitizeDailyXpHistoryMap(ex.dailyXpHistory) || {};
+      const mergedDailyXpRaw: Record<string, number> = { ...exDailyXp };
+      if (safeDailyXpHistory) {
+        for (const [dayKey, dayVal] of Object.entries(safeDailyXpHistory)) {
+          mergedDailyXpRaw[dayKey] = useMax
+            ? Math.max(mergedDailyXpRaw[dayKey] || 0, dayVal)
+            : dayVal;
+        }
+      }
+      const resolvedDailyXp = sanitizeDailyXpHistoryMap(mergedDailyXpRaw);
+
       const studyMinutes = Math.max(
         0,
         Math.round(
@@ -501,6 +598,8 @@ export async function upsertUserProfileInFirestore(
         ? ex.avatarUrl.slice(0, 150000)
         : safeAvatar || (typeof ex.avatarUrl === 'string' ? ex.avatarUrl.slice(0, 150000) : '');
       const resolvedBio = safeBio || (typeof ex.bio === 'string' ? ex.bio.slice(0, 300) : '');
+      const resolvedGradeLevel =
+        safeGradeLevel || (typeof ex.gradeLevel === 'string' ? ex.gradeLevel.trim().slice(0, 60) : '');
       const resolvedInterests =
         safeInterests.length > 0
           ? safeInterests
@@ -515,6 +614,7 @@ export async function upsertUserProfileInFirestore(
         displayName: resolvedName,
         avatarUrl: resolvedAvatar,
         bio: resolvedBio,
+        ...(resolvedGradeLevel ? { gradeLevel: resolvedGradeLevel } : {}),
         targetExam: resolvedTargetExam,
         interests: resolvedInterests,
         role: isAdminUser ? 'admin' : 'scholar',
@@ -526,6 +626,7 @@ export async function upsertUserProfileInFirestore(
             : 'light'
           : safeTheme,
         xp,
+        ...(resolvedDailyXp ? { dailyXpHistory: resolvedDailyXp } : {}),
         streakDays,
         ...(resolvedLastStreakDate ? { lastStreakDate: resolvedLastStreakDate } : {}),
         ...(mergedWeeklyDays.length > 0 ? { weeklyStudyDays: mergedWeeklyDays } : {}),
@@ -553,6 +654,7 @@ export async function upsertUserProfileInFirestore(
         displayName: resolvedName,
         avatarUrl: resolvedAvatar,
         bio: resolvedBio,
+        ...(resolvedGradeLevel ? { gradeLevel: resolvedGradeLevel } : {}),
         targetExam: resolvedTargetExam,
         interests: resolvedInterests,
         xp,
@@ -569,11 +671,13 @@ export async function upsertUserProfileInFirestore(
         displayName: resolvedName,
         avatarUrl: resolvedAvatar || undefined,
         bio: resolvedBio || undefined,
+        gradeLevel: resolvedGradeLevel || undefined,
         targetExam: resolvedTargetExam as SyllabusBoard,
         interests: resolvedInterests,
         role: isAdminUser ? 'admin' : 'scholar',
         themePreference: updatePayload.themePreference as 'light' | 'dark',
         xp,
+        dailyXpHistory: resolvedDailyXp,
         streakDays,
         lastStreakDate: resolvedLastStreakDate || undefined,
         weeklyStudyDays: mergedWeeklyDays,
@@ -597,10 +701,12 @@ export async function updateUserProfileFields(
       | 'displayName'
       | 'avatarUrl'
       | 'bio'
+      | 'gradeLevel'
       | 'targetExam'
       | 'interests'
       | 'themePreference'
       | 'xp'
+      | 'dailyXpHistory'
       | 'streakDays'
       | 'lastStreakDate'
       | 'weeklyStudyDays'
@@ -631,6 +737,9 @@ export async function updateUserProfileFields(
       if (typeof fields.bio === 'string') {
         sanitizedFields.bio = fields.bio.trim().slice(0, 300);
       }
+      if (typeof fields.gradeLevel === 'string') {
+        sanitizedFields.gradeLevel = fields.gradeLevel.trim().slice(0, 60);
+      }
       if (
         fields.targetExam &&
         ['ZIMSEC', 'Cambridge IGCSE', 'IB Diploma', 'General'].includes(fields.targetExam)
@@ -644,6 +753,10 @@ export async function updateUserProfileFields(
         sanitizedFields.themePreference = fields.themePreference;
       }
       if (typeof fields.xp === 'number') sanitizedFields.xp = Math.max(0, Math.round(fields.xp));
+      if (fields.dailyXpHistory) {
+        const cleanDaily = sanitizeDailyXpHistoryMap(fields.dailyXpHistory);
+        if (cleanDaily) sanitizedFields.dailyXpHistory = cleanDaily;
+      }
       if (typeof fields.streakDays === 'number') {
         sanitizedFields.streakDays = Math.max(0, Math.round(fields.streakDays));
       }
@@ -677,12 +790,20 @@ export async function updateUserProfileFields(
         (ex.accountId as string) ||
         generateScholarAccountId(uid);
 
+      const nextGradeLevel =
+        typeof sanitizedFields.gradeLevel === 'string'
+          ? sanitizedFields.gradeLevel
+          : typeof ex.gradeLevel === 'string'
+            ? ex.gradeLevel
+            : '';
+
       await setDoc(doc(db, 'account_directory', effectiveAccountId), {
         accountId: effectiveAccountId,
         uid,
         displayName: sanitizedFields.displayName ?? ex.displayName ?? 'Scholar',
         avatarUrl: sanitizedFields.avatarUrl ?? ex.avatarUrl ?? '',
         bio: sanitizedFields.bio ?? ex.bio ?? '',
+        ...(nextGradeLevel ? { gradeLevel: nextGradeLevel } : {}),
         targetExam: sanitizedFields.targetExam ?? ex.targetExam ?? 'General',
         interests:
           sanitizedFields.interests ??
@@ -1123,6 +1244,37 @@ export function subscribeLeaderboard(
 // Community, Friends, and Directory Services
 // ==========================================
 
+function parseDirectoryEntry(data: Record<string, unknown>, fallbackId = ''): ScholarDirectoryEntry {
+  const updatedAt =
+    typeof (data.updatedAt as { toMillis?: () => number })?.toMillis === 'function'
+      ? (data.updatedAt as { toMillis: () => number }).toMillis()
+      : Date.now();
+  const lastSeen =
+    typeof (data.lastSeen as { toMillis?: () => number })?.toMillis === 'function'
+      ? (data.lastSeen as { toMillis: () => number }).toMillis()
+      : typeof data.lastSeen === 'number'
+        ? data.lastSeen
+        : updatedAt;
+  return {
+    accountId: String(data.accountId ?? fallbackId),
+    uid: String(data.uid ?? ''),
+    displayName: String(data.displayName ?? 'Scholar'),
+    avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
+    bio: data.bio ? String(data.bio) : undefined,
+    gradeLevel:
+      typeof data.gradeLevel === 'string' && data.gradeLevel.trim()
+        ? data.gradeLevel.trim()
+        : undefined,
+    targetExam: data.targetExam as SyllabusBoard | undefined,
+    interests: Array.isArray(data.interests) ? data.interests.map(String) : undefined,
+    xp: Number(data.xp ?? 0),
+    streakDays: Number(data.streakDays ?? 0),
+    isOnline: Boolean(data.isOnline),
+    lastSeen,
+    updatedAt,
+  };
+}
+
 export async function searchScholarByAccountId(
   accountId: string,
 ): Promise<ScholarDirectoryEntry | null> {
@@ -1132,31 +1284,49 @@ export async function searchScholarByAccountId(
   try {
     const snap = await getDoc(doc(db, 'account_directory', cleanId));
     if (!snap.exists()) return null;
-    const data = snap.data();
-    const updatedAt =
-      typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : Date.now();
-    const lastSeen =
-      typeof data.lastSeen?.toMillis === 'function'
-        ? data.lastSeen.toMillis()
-        : typeof data.lastSeen === 'number'
-          ? data.lastSeen
-          : updatedAt;
-    return {
-      accountId: String(data.accountId ?? cleanId),
-      uid: String(data.uid ?? ''),
-      displayName: String(data.displayName ?? 'Scholar'),
-      avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
-      bio: data.bio ? String(data.bio) : undefined,
-      targetExam: data.targetExam as SyllabusBoard | undefined,
-      interests: Array.isArray(data.interests) ? data.interests.map(String) : undefined,
-      xp: Number(data.xp ?? 0),
-      streakDays: Number(data.streakDays ?? 0),
-      isOnline: Boolean(data.isOnline),
-      lastSeen,
-      updatedAt,
-    };
+    return parseDirectoryEntry(snap.data() as Record<string, unknown>, cleanId);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function searchScholarByUid(uid: string): Promise<ScholarDirectoryEntry | null> {
+  if (!uid) return null;
+  const candidateId = generateScholarAccountId(uid);
+  const direct = await searchScholarByAccountId(candidateId).catch(() => null);
+  if (direct && direct.uid === uid) return direct;
+  if (!auth.currentUser) return null;
+  try {
+    const q = query(collection(db, 'account_directory'), where('uid', '==', uid), where('xp', '>=', 0), limit(5));
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    return parseDirectoryEntry(snap.docs[0].data() as Record<string, unknown>, snap.docs[0].id);
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchRecentScholarsDirectory(
+  myUid: string,
+  maxResults = 24,
+): Promise<ScholarDirectoryEntry[]> {
+  if (!auth.currentUser) return [];
+  try {
+    const q = query(collection(db, 'account_directory'), where('xp', '>=', 0), limit(50));
+    const snap = await getDocs(q);
+    const list: ScholarDirectoryEntry[] = [];
+    for (const d of snap.docs) {
+      const entry = parseDirectoryEntry(d.data() as Record<string, unknown>, d.id);
+      if (entry.uid && entry.uid !== myUid) {
+        list.push(entry);
+      }
+    }
+    return list
+      .sort((a, b) => (b.isOnline ? 1 : 0) - (a.isOnline ? 1 : 0) || b.xp - a.xp)
+      .slice(0, maxResults);
+  } catch (err) {
+    console.warn('fetchRecentScholarsDirectory error:', err);
+    return [];
   }
 }
 
@@ -1174,28 +1344,7 @@ export async function searchScholarsByName(
       const name = String(data.displayName ?? '').toLowerCase();
       const accountId = String(data.accountId ?? '').toLowerCase();
       if (name.includes(qStr) || accountId.includes(qStr)) {
-        const updatedAt =
-          typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : Date.now();
-        const lastSeen =
-          typeof data.lastSeen?.toMillis === 'function'
-            ? data.lastSeen.toMillis()
-            : typeof data.lastSeen === 'number'
-              ? data.lastSeen
-              : updatedAt;
-        results.push({
-          accountId: String(data.accountId ?? ''),
-          uid: String(data.uid ?? ''),
-          displayName: String(data.displayName ?? 'Scholar'),
-          avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
-          bio: data.bio ? String(data.bio) : undefined,
-          targetExam: data.targetExam as SyllabusBoard | undefined,
-          interests: Array.isArray(data.interests) ? data.interests.map(String) : undefined,
-          xp: Number(data.xp ?? 0),
-          streakDays: Number(data.streakDays ?? 0),
-          isOnline: Boolean(data.isOnline),
-          lastSeen,
-          updatedAt,
-        });
+        results.push(parseDirectoryEntry(data as Record<string, unknown>, d.id));
       }
     }
     return results.slice(0, 20);
@@ -1242,28 +1391,8 @@ export async function findScholarsWithSimilarInterests(
       }
       if (shared.length === 0) continue;
 
-      const updatedAt =
-        typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : Date.now();
-      const lastSeen =
-        typeof data.lastSeen?.toMillis === 'function'
-          ? data.lastSeen.toMillis()
-          : typeof data.lastSeen === 'number'
-            ? data.lastSeen
-            : updatedAt;
-
       matches.push({
-        scholar: {
-          accountId: String(data.accountId ?? ''),
-          uid,
-          displayName: String(data.displayName ?? 'Scholar'),
-          avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
-          targetExam: data.targetExam as SyllabusBoard | undefined,
-          xp: 0,
-          streakDays: 0,
-          isOnline: Boolean(data.isOnline),
-          lastSeen,
-          updatedAt,
-        },
+        scholar: parseDirectoryEntry(data as Record<string, unknown>, d.id),
         sharedInterests: shared,
       });
     }
@@ -1275,6 +1404,11 @@ export async function findScholarsWithSimilarInterests(
     console.warn('findScholarsWithSimilarInterests error:', err);
     return [];
   }
+}
+
+export function isRogueGroupName(name?: string | null): boolean {
+  const normalized = (name || '').trim().toLowerCase();
+  return normalized === 'pure sciences community' || normalized.includes('pure sciences community');
 }
 
 function parseConversationDoc(d: { id: string; data: () => Record<string, unknown> }): Conversation {
@@ -1332,7 +1466,20 @@ export async function fetchPublicStudyGroups(): Promise<Conversation[]> {
       limit(30),
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => parseConversationDoc(d)).sort((a, b) => b.updatedAt - a.updatedAt);
+    const all = snap.docs.map((d) => parseConversationDoc(d));
+    const kept: Conversation[] = [];
+    for (const conv of all) {
+      if (isRogueGroupName(conv.name)) {
+        deleteConversationOffline(conv.id).catch(() => {});
+        const uid = auth.currentUser?.uid;
+        if (uid && (conv.createdBy === uid || conv.adminUids?.includes(uid))) {
+          deleteDoc(doc(db, 'conversations', conv.id)).catch(() => {});
+        }
+        continue;
+      }
+      kept.push(conv);
+    }
+    return kept.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch (err) {
     console.warn('fetchPublicStudyGroups error:', err);
     return [];
@@ -2021,7 +2168,20 @@ export function subscribeUserConversations(
   return onSnapshot(
     q,
     (snap) => {
-      const items: Conversation[] = snap.docs.map((d) => parseConversationDoc(d));
+      const parsed: Conversation[] = snap.docs.map((d) => parseConversationDoc(d));
+      const items: Conversation[] = [];
+      for (const conv of parsed) {
+        if (isRogueGroupName(conv.name)) {
+          deleteConversationOffline(conv.id).catch(() => {});
+          if (conv.createdBy === uid || conv.adminUids?.includes(uid)) {
+            deleteDoc(doc(db, 'conversations', conv.id)).catch(() => {});
+          } else {
+            removeOrLeaveStudyGroup(conv.id, uid).catch(() => {});
+          }
+          continue;
+        }
+        items.push(conv);
+      }
 
       // Save permanently into device IndexedDB
       saveConversationsOffline(items).catch(() => {});
@@ -2076,6 +2236,10 @@ export function subscribeConversationMessages(
             attachments: Array.isArray(data.attachments)
               ? (data.attachments as ConversationMessage['attachments'])
               : undefined,
+            poll:
+              data.poll && typeof data.poll === 'object'
+                ? (data.poll as ConversationPoll)
+                : undefined,
             replyTo:
               data.replyTo && typeof data.replyTo === 'object'
                 ? (data.replyTo as ConversationMessage['replyTo'])
@@ -2085,6 +2249,7 @@ export function subscribeConversationMessages(
                 ? (data.reactions as Record<string, string[]>)
                 : undefined,
             starredBy: Array.isArray(data.starredBy) ? data.starredBy.map(String) : undefined,
+            deletedFor: Array.isArray(data.deletedFor) ? data.deletedFor.map(String) : undefined,
             editedAt: typeof data.editedAt === 'number' ? data.editedAt : undefined,
             deletedForAll: Boolean(data.deletedForAll),
             expiresAt,
@@ -2114,7 +2279,7 @@ export async function sendConversationMessage(
 ): Promise<string> {
   const currentUid = auth.currentUser?.uid;
   if (!currentUid) {
-    throw new Error('Please sign in with Google to send messages.');
+    throw new Error('Please sign in to send messages.');
   }
   const cid = sanitizeId(conversationId);
   const mid = sanitizeId(`msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
@@ -2158,6 +2323,19 @@ export async function sendConversationMessage(
       if (msg.attachments && msg.attachments.length > 0) {
         payload.attachments = stripUndefinedDeep(msg.attachments.slice(0, 6));
       }
+      if (msg.poll) {
+        payload.poll = stripUndefinedDeep({
+          id: String(msg.poll.id || `poll_${Date.now()}`).slice(0, 80),
+          question: String(msg.poll.question || 'Poll').slice(0, 200),
+          allowMultiple: Boolean(msg.poll.allowMultiple),
+          createdBy: effectiveSenderUid,
+          options: (msg.poll.options || []).slice(0, 6).map((opt, i) => ({
+            id: String(opt.id || `opt_${i}`).slice(0, 40),
+            text: String(opt.text || `Option ${i + 1}`).slice(0, 120),
+            voterUids: Array.isArray(opt.voterUids) ? opt.voterUids.slice(0, 50) : [],
+          })),
+        });
+      }
       if (msg.replyTo) {
         payload.replyTo = stripUndefinedDeep({
           id: String(msg.replyTo.id).slice(0, 128),
@@ -2168,11 +2346,13 @@ export async function sendConversationMessage(
 
       await setDoc(doc(db, 'conversations', cid, 'messages', mid), payload);
 
-      const snippetText = msg.content?.trim()
-        ? msg.content.trim().slice(0, 120)
-        : msg.attachments && msg.attachments.length > 0
-          ? `Sent ${msg.attachments[0].name || 'an attachment'}`
-          : 'Shared a study resource';
+      const snippetText = msg.poll
+        ? `Poll: ${msg.poll.question}`.slice(0, 120)
+        : msg.content?.trim()
+          ? msg.content.trim().slice(0, 120)
+          : msg.attachments && msg.attachments.length > 0
+            ? `Sent ${msg.attachments[0].name || 'an attachment'}`
+            : 'Shared a study resource';
 
       await updateDoc(doc(db, 'conversations', cid), {
         lastMessage: {
@@ -2196,6 +2376,52 @@ export async function sendConversationMessage(
       return mid;
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  });
+}
+
+export async function voteInConversationPoll(
+  conversationId: string,
+  messageId: string,
+  optionId: string,
+  uid: string,
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const cid = sanitizeId(conversationId);
+  const mid = sanitizeId(messageId);
+  const path = `conversations/${cid}/messages/${mid}`;
+  return withDocLock(path, async () => {
+    try {
+      const ref = doc(db, 'conversations', cid, 'messages', mid);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const poll = data.poll as ConversationPoll | undefined;
+      if (!poll || !Array.isArray(poll.options)) return;
+
+      const allowMultiple = Boolean(poll.allowMultiple);
+      const nextOptions = poll.options.map((opt) => {
+        const voters = Array.isArray(opt.voterUids) ? opt.voterUids.map(String) : [];
+        const hasVoted = voters.includes(uid);
+        if (opt.id === optionId) {
+          return {
+            ...opt,
+            voterUids: hasVoted
+              ? voters.filter((v) => v !== uid)
+              : [...voters, uid].slice(0, 50),
+          };
+        }
+        return allowMultiple ? opt : { ...opt, voterUids: voters.filter((v) => v !== uid) };
+      });
+
+      await updateDoc(ref, {
+        poll: {
+          ...poll,
+          options: nextOptions,
+        },
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
   });
 }
@@ -2282,6 +2508,33 @@ export async function editConversationMessage(
   });
 }
 
+export async function deleteConversationMessageForMe(
+  conversationId: string,
+  messageId: string,
+  uid: string,
+): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return;
+  const cid = sanitizeId(conversationId);
+  const mid = sanitizeId(messageId);
+  const path = `conversations/${cid}/messages/${mid}`;
+  return withDocLock(path, async () => {
+    try {
+      const ref = doc(db, 'conversations', cid, 'messages', mid);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) return;
+      const data = snap.data();
+      const currentList = Array.isArray(data.deletedFor) ? data.deletedFor.map(String) : [];
+      if (!currentList.includes(uid)) {
+        await updateDoc(ref, {
+          deletedFor: [...currentList, uid].slice(0, 50),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  });
+}
+
 export async function deleteConversationMessageForAll(
   conversationId: string,
   messageId: string,
@@ -2295,6 +2548,9 @@ export async function deleteConversationMessageForAll(
       await updateDoc(doc(db, 'conversations', cid, 'messages', mid), {
         content: 'This message was deleted',
         deletedForAll: true,
+        attachments: [],
+        sharedResource: deleteField(),
+        poll: deleteField(),
         editedAt: Date.now(),
       });
     } catch (error) {

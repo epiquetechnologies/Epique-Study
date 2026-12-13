@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Download, KeyRound, Mail, MessageCircle, Monitor, Moon, ShieldCheck, Smartphone, Sun, Volume2, X } from 'lucide-react';
+import { Bell, KeyRound, Mail, MessageCircle, Moon, ShieldCheck, Sun, Volume2, X } from 'lucide-react';
 import type { AiReliabilityMode, AppSettings, SyllabusBoard, TtsProvider } from '../types/study';
 import { PWAInstallButton } from './PWAInstallButton';
 import { apiUrl, isNativeStandaloneApp } from '../utils/api';
@@ -86,8 +86,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
   );
   const [reminderNotice, setReminderNotice] = useState<string | null>(null);
-  const [apkInfo, setApkInfo] = useState<{ available: boolean; sizeBytes?: number } | null>(null);
-  const [exeInfo, setExeInfo] = useState<{ available: boolean; sizeBytes?: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -99,8 +97,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (isNativeStandaloneApp()) {
       setHasElevenLabs(false);
       setAiStatus(getNativeAiStatusPayload());
-      setApkInfo(null);
-      setExeInfo(null);
     } else {
       fetch(apiUrl('/api/ai/tts/capabilities'))
         .then((r) => (r.ok ? r.json() : null))
@@ -115,24 +111,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         .then((r) => (r.ok ? r.json() : null))
         .then((data: AiStatusData | null) => {
           if (data) setAiStatus(data);
-        })
-        .catch(() => {});
-
-      fetch(apiUrl('/api/download/apk/status'))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { available?: boolean; sizeBytes?: number } | null) => {
-          if (data && typeof data.available === 'boolean') {
-            setApkInfo({ available: data.available, sizeBytes: data.sizeBytes });
-          }
-        })
-        .catch(() => {});
-
-      fetch(apiUrl('/api/download/windows/status'))
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data: { available?: boolean; sizeBytes?: number } | null) => {
-          if (data && typeof data.available === 'boolean') {
-            setExeInfo({ available: data.available, sizeBytes: data.sizeBytes });
-          }
         })
         .catch(() => {});
     }
@@ -764,7 +742,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {!isGuest
                 ? betaUnlocked
                   ? 'Signed In · Active'
-                  : 'Google Connected'
+                  : 'Signed In · Sync Active'
                 : formattedTrialLeft
                   ? `Guest · ${formattedTrialLeft}`
                   : betaUnlocked
@@ -803,62 +781,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </a>
             </div>
           </div>
-
-          {apkInfo?.available && (
-            <div className="rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] p-3.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-full bg-white dark:bg-[#16161A] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">
-                  <Smartphone className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
-                    Android Package (APK)
-                  </p>
-                  <p className="text-[11px] font-tabular text-neutral-500 dark:text-neutral-400">
-                    {apkInfo.sizeBytes
-                      ? `${(apkInfo.sizeBytes / (1024 * 1024)).toFixed(1)} MB · Ready to install`
-                      : 'Ready to install'}
-                  </p>
-                </div>
-              </div>
-              <a
-                href="/api/download/apk"
-                download="Epique-Study-Studio.apk"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-2 text-xs font-semibold hover:opacity-90 shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download APK</span>
-              </a>
-            </div>
-          )}
-
-          {exeInfo?.available && (
-            <div className="rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] p-3.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-8 h-8 rounded-full bg-white dark:bg-[#16161A] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">
-                  <Monitor className="w-4 h-4" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
-                    Windows Desktop App (.exe)
-                  </p>
-                  <p className="text-[11px] font-tabular text-neutral-500 dark:text-neutral-400">
-                    {exeInfo.sizeBytes
-                      ? `${(exeInfo.sizeBytes / (1024 * 1024)).toFixed(1)} MB · Standalone app`
-                      : 'Standalone app'}
-                  </p>
-                </div>
-              </div>
-              <a
-                href="/api/download/windows"
-                download="Epique-Study-Studio.exe"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-2 text-xs font-semibold hover:opacity-90 shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download .exe</span>
-              </a>
-            </div>
-          )}
         </div>
 
         <div className="pt-2 flex items-center justify-between gap-3">

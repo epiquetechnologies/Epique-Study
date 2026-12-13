@@ -11,13 +11,13 @@ interface BrandLogoProps {
 export const BrandLogo: React.FC<BrandLogoProps> = ({ className = 'w-8 h-8' }) => {
   return (
     <span
-      className={`${className} rounded-[11px] bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center shadow-[0_2px_10px_rgba(0,0,0,0.08)] shrink-0`}
+      className={`${className} rounded-[28%] bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] inline-flex items-center justify-center shadow-[0_1px_6px_rgba(0,0,0,0.08)] shrink-0`}
       aria-hidden="true"
     >
       <svg
         viewBox="0 0 32 32"
         fill="none"
-        className="w-[20px] h-[20px]"
+        className="w-[62%] h-[62%]"
         xmlns="http://www.w3.org/2000/svg"
       >
         <path

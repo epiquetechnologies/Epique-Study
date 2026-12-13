@@ -323,12 +323,14 @@ export interface UserProfile {
   displayName: string;
   avatarUrl?: string;
   bio?: string;
+  gradeLevel?: string;
   targetExam?: SyllabusBoard;
   interests?: string[];
   role?: 'scholar' | 'admin';
   friendCount?: number;
   themePreference: ThemeMode;
   xp: number;
+  dailyXpHistory?: Record<string, number>;
   streakDays: number;
   lastStreakDate?: string;
   weeklyStudyDays?: string[];
@@ -349,6 +351,7 @@ export interface ScholarDirectoryEntry {
   displayName: string;
   avatarUrl?: string;
   bio?: string;
+  gradeLevel?: string;
   targetExam?: SyllabusBoard;
   interests?: string[];
   xp: number;
@@ -437,6 +440,20 @@ export interface ConversationMessageReply {
   content: string;
 }
 
+export interface ConversationPollOption {
+  id: string;
+  text: string;
+  voterUids: string[];
+}
+
+export interface ConversationPoll {
+  id: string;
+  question: string;
+  options: ConversationPollOption[];
+  allowMultiple?: boolean;
+  createdBy: string;
+}
+
 export interface ConversationMessage {
   id: string;
   conversationId: string;
@@ -448,9 +465,11 @@ export interface ConversationMessage {
   isAiTagged?: boolean;
   sharedResource?: SharedStudyResource;
   attachments?: Array<Pick<ChatAttachment, 'id' | 'name' | 'mimeType' | 'size' | 'previewUrl' | 'dataBase64'>>;
+  poll?: ConversationPoll;
   replyTo?: ConversationMessageReply;
   reactions?: Record<string, string[]>;
   starredBy?: string[];
+  deletedFor?: string[];
   editedAt?: number;
   deletedForAll?: boolean;
   widgets?: StudyWidget[];

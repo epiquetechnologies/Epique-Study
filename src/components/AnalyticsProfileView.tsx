@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
@@ -7,18 +7,33 @@ import {
   Copy,
   Database,
   Flame,
+  GraduationCap,
   LogIn,
   LogOut,
   Pencil,
+  Search,
   Trash2,
   TrendingUp,
   User as UserIcon,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
-import type { Course, HighlightNote, UserProfile } from '../types/study';
-import { generateScholarAccountId } from '../firebase';
+import type {
+  Course,
+  FriendEntry,
+  FriendRequest,
+  HighlightNote,
+  ScholarDirectoryEntry,
+  UserProfile,
+} from '../types/study';
 import {
-  calculateXpTrajectory,
-  forecastCourseReview,
+  fetchRecentScholarsDirectory,
+  generateScholarAccountId,
+  searchScholarsByName,
+} from '../firebase';
+import {
+  computeDailyXpSeries,
   getCurrentWeekActivity,
   getEffectiveStreakDays,
 } from '../utils/analytics';
@@ -28,10 +43,13 @@ interface AnalyticsProfileViewProps {
   profile: UserProfile;
   courses: Course[];
   highlights: HighlightNote[];
-  onSignInGoogle: () => Promise<void>;
+  friends?: FriendEntry[];
+  incomingRequests?: FriendRequest[];
+  onRespondRequest?: (req: FriendRequest, accept: boolean) => Promise<void>;
+  onSelectScholar?: (scholar: ScholarDirectoryEntry) => void;
+  onOpenAuth: () => void;
   onSignOut: () => Promise<void>;
   onDeleteHighlight: (id: string) => void;
-  onSelectCourse: (courseId: string) => void;
   onCacheAllOffline: () => Promise<void>;
   onClearOffline: () => Promise<void>;
   authError: string | null;
@@ -40,17 +58,18 @@ interface AnalyticsProfileViewProps {
 
 type ProfileDropdown = 'analytics' | 'highlights' | 'storage' | null;
 
-interface CurvePoint {
+interface DailyCurvePoint {
   x: number;
   y: number;
-  xpProjected: number;
-  xpBaseline: number;
+  earnedXp: number;
   dayLabel: string;
+  dateKey: string;
+  isToday: boolean;
 }
 
 /**
  * Converts discrete points into a smooth cubic-Bezier SVG path (Catmull-Rom spline)
- * so the XP trajectory curves organically without linear corners or point markers.
+ * so daily XP highs and dips render organically without jagged corners.
  */
 function buildSmoothBezierPath(points: Array<{ x: number; y: number }>): string {
   if (points.length === 0) return '';
@@ -78,97 +97,83 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
   profile,
   courses,
   highlights,
-  onSignInGoogle,
+  friends = [],
+  incomingRequests = [],
+  onRespondRequest,
+  onSelectScholar,
+  onOpenAuth,
   onSignOut,
   onDeleteHighlight,
-  onSelectCourse,
   onCacheAllOffline,
   onClearOffline,
   authError,
   onOpenProfileEdit,
 }) => {
   const [openPanel, setOpenPanel] = useState<ProfileDropdown>('analytics');
-  const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
   const [focusedDayIdx, setFocusedDayIdx] = useState<number | null>(null);
+  const [respondingReqId, setRespondingReqId] = useState<string | null>(null);
 
-  const subjectOptions = useMemo(() => {
-    const s = new Set(courses.map((c) => c.subject));
-    return ['All', ...Array.from(s)];
-  }, [courses]);
-
-  const scopedCourses = useMemo(
-    () =>
-      selectedSubject === 'All'
-        ? courses
-        : courses.filter((c) => c.subject === selectedSubject),
-    [courses, selectedSubject],
-  );
+  const [discoverQuery, setDiscoverQuery] = useState('');
+  const [discoverScholars, setDiscoverScholars] = useState<ScholarDirectoryEntry[]>([]);
+  const [discoverLoading, setDiscoverLoading] = useState(false);
 
   const effectiveStreakDays = useMemo(
     () => getEffectiveStreakDays(profile.streakDays, profile.lastStreakDate),
     [profile.streakDays, profile.lastStreakDate],
   );
 
-  const trajectory = useMemo(
-    () => calculateXpTrajectory(profile.xp, effectiveStreakDays, profile.studyMinutes),
-    [profile.xp, effectiveStreakDays, profile.studyMinutes],
+  const dailySeries = useMemo(
+    () => computeDailyXpSeries(profile.dailyXpHistory, Date.now(), 7),
+    [profile.dailyXpHistory],
   );
-  const forecasts = useMemo(
-    () => forecastCourseReview(scopedCourses),
-    [scopedCourses],
+
+  const weeklyEarnedTotal = useMemo(
+    () => dailySeries.reduce((acc, item) => acc + item.earnedXp, 0),
+    [dailySeries],
   );
 
   const chartW = 540;
   const chartH = 172;
-  const padX = 16;
-  const padTop = 18;
+  const padX = 18;
+  const padTop = 20;
   const padBottom = 14;
   const innerH = chartH - padTop - padBottom;
 
-  const { projectedPoints, baselinePoints } = useMemo(() => {
-    const allXp = trajectory.flatMap((t) => [t.projectedXp, t.baselineXp]);
-    const minXp = Math.min(...allXp);
-    const maxXp = Math.max(...allXp, minXp + 50);
-    const span = Math.max(1, maxXp - minXp);
-
-    const proj: CurvePoint[] = trajectory.map((pt, i) => {
-      const x = padX + (i / Math.max(1, trajectory.length - 1)) * (chartW - padX * 2);
-      const y = chartH - padBottom - ((pt.projectedXp - minXp) / span) * innerH;
+  const { dailyPoints, peakXp } = useMemo(() => {
+    const highest = Math.max(100, ...dailySeries.map((d) => d.earnedXp));
+    const scaleTop = Math.ceil(highest * 1.12);
+    const pts: DailyCurvePoint[] = dailySeries.map((pt, i) => {
+      const x = padX + (i / Math.max(1, dailySeries.length - 1)) * (chartW - padX * 2);
+      const ratio = Math.min(1, Math.max(0, pt.earnedXp / scaleTop));
+      const y = chartH - padBottom - ratio * innerH;
       return {
         x,
         y,
-        xpProjected: pt.projectedXp,
-        xpBaseline: pt.baselineXp,
+        earnedXp: pt.earnedXp,
         dayLabel: pt.dayLabel,
+        dateKey: pt.dateKey,
+        isToday: pt.isToday,
       };
     });
+    return { dailyPoints: pts, peakXp: scaleTop };
+  }, [dailySeries, innerH]);
 
-    const base = trajectory.map((pt, i) => {
-      const x = padX + (i / Math.max(1, trajectory.length - 1)) * (chartW - padX * 2);
-      const y = chartH - padBottom - ((pt.baselineXp - minXp) / span) * innerH;
-      return { x, y };
-    });
-
-    return { projectedPoints: proj, baselinePoints: base };
-  }, [trajectory, innerH]);
-
-  const projectedCurvePath = useMemo(() => buildSmoothBezierPath(projectedPoints), [projectedPoints]);
-  const baselineCurvePath = useMemo(() => buildSmoothBezierPath(baselinePoints), [baselinePoints]);
+  const dailyCurvePath = useMemo(() => buildSmoothBezierPath(dailyPoints), [dailyPoints]);
 
   const areaFillPath = useMemo(() => {
-    if (projectedPoints.length < 2) return '';
-    const first = projectedPoints[0];
-    const last = projectedPoints[projectedPoints.length - 1];
+    if (dailyPoints.length < 2) return '';
+    const first = dailyPoints[0];
+    const last = dailyPoints[dailyPoints.length - 1];
     const bottomY = chartH - padBottom;
-    return `${projectedCurvePath} L ${last.x.toFixed(1)} ${bottomY} L ${first.x.toFixed(1)} ${bottomY} Z`;
-  }, [projectedPoints, projectedCurvePath]);
+    return `${dailyCurvePath} L ${last.x.toFixed(1)} ${bottomY} L ${first.x.toFixed(1)} ${bottomY} Z`;
+  }, [dailyPoints, dailyCurvePath]);
 
   const activePoint =
-    focusedDayIdx !== null && projectedPoints[focusedDayIdx]
-      ? projectedPoints[focusedDayIdx]
-      : projectedPoints[projectedPoints.length - 1];
+    focusedDayIdx !== null && dailyPoints[focusedDayIdx]
+      ? dailyPoints[focusedDayIdx]
+      : dailyPoints[dailyPoints.length - 1];
 
   const weekActivity = useMemo(
     () =>
@@ -180,6 +185,36 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
     [profile.weeklyStudyDays, effectiveStreakDays, profile.lastStreakDate],
   );
   const weekLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+  // Discover Scholars live loader & search
+  useEffect(() => {
+    if (profile.isGuest || !profile.uid) {
+      setDiscoverScholars([]);
+      return;
+    }
+    let active = true;
+    const trimmed = discoverQuery.trim();
+    const timer = window.setTimeout(
+      async () => {
+        setDiscoverLoading(true);
+        try {
+          const list = trimmed
+            ? (await searchScholarsByName(trimmed)).filter((s) => s.uid !== profile.uid)
+            : await fetchRecentScholarsDirectory(profile.uid, 18);
+          if (active) setDiscoverScholars(list);
+        } catch {
+          if (active) setDiscoverScholars([]);
+        } finally {
+          if (active) setDiscoverLoading(false);
+        }
+      },
+      trimmed ? 240 : 0,
+    );
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [discoverQuery, profile.isGuest, profile.uid]);
 
   const copyExcerpt = async (id: string, text: string) => {
     try {
@@ -196,6 +231,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
   };
 
   const cachedCount = courses.filter((c) => c.offlineCached).length;
+  const pendingCount = incomingRequests.length;
 
   return (
     <div className="space-y-4 pb-24 md:pb-12 max-w-4xl mx-auto">
@@ -238,9 +274,15 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                 );
               })()}
             </div>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-              {profile.targetExam ? `${profile.targetExam} Scholar` : 'Scholar'}
-            </p>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+              <span>{profile.targetExam ? `${profile.targetExam} Scholar` : 'Scholar'}</span>
+              {profile.gradeLevel && (
+                <span className="inline-flex items-center gap-1 font-semibold text-neutral-700 dark:text-neutral-300">
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  {profile.gradeLevel}
+                </span>
+              )}
+            </div>
             {profile.bio && (
               <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-1 line-clamp-1 italic">
                 "{profile.bio}"
@@ -264,11 +306,11 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
           {profile.isGuest ? (
             <button
               type="button"
-              onClick={onSignInGoogle}
+              onClick={onOpenAuth}
               className="inline-flex items-center gap-2 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shadow-xs"
             >
               <LogIn className="w-3.5 h-3.5" />
-              Sign in with Google
+              Sign In / Create Account
             </button>
           ) : (
             <button
@@ -289,7 +331,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
         </div>
       )}
 
-      {/* Minimalist Geometric Numeric KPI Strip (Zero Mastery Denominator) */}
+      {/* Minimalist Geometric Numeric KPI Strip */}
       <section className="grid grid-cols-3 gap-2.5 sm:gap-3">
         {[
           { label: 'Total XP', value: profile.xp.toLocaleString() },
@@ -310,7 +352,7 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
         ))}
       </section>
 
-      {/* Dropdown 1: Minimalist Monochrome Curvy XP Trajectory & Streak (No Dots) */}
+      {/* Dropdown 1: Daily Earned XP Graph & Streak */}
       <section className="rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.04)] overflow-hidden">
         <button
           type="button"
@@ -324,10 +366,10 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
             </span>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white truncate">
-                XP Pace & Study Streak
+                Daily XP Pace & Study Streak
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits truncate">
-                7-day target {trajectory[trajectory.length - 1]?.projectedXp.toLocaleString() ?? 0} XP · {effectiveStreakDays}d streak · {forecasts.length} topics
+                {weeklyEarnedTotal.toLocaleString()} XP earned over last 7 days · {effectiveStreakDays}d streak
               </p>
             </div>
           </div>
@@ -348,7 +390,6 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
               className="overflow-hidden"
             >
               <div className="px-5 pb-5 space-y-4">
-                {/* Strictly Black & White Streak Bar + Subject Filter */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-black/[0.05] dark:border-white/[0.06]">
                   <div className="flex items-center gap-3 pt-2">
                     <div className="inline-flex items-center gap-1.5">
@@ -381,57 +422,40 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-2 flex items-center gap-2">
-                    <select
-                      value={selectedSubject}
-                      onChange={(e) => setSelectedSubject(e.target.value)}
-                      aria-label="Filter study topics by subject"
-                      className="rounded-full bg-[#F4F4F6] dark:bg-[#222227] px-3 py-1.5 text-xs font-semibold text-neutral-800 dark:text-neutral-200 focus:outline-none"
-                    >
-                      {subjectOptions.map((subj) => (
-                        <option key={subj} value={subj}>
-                          {subj}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <span className="pt-2 text-[11px] font-digits text-neutral-500 dark:text-neutral-400">
+                    Scale top: {peakXp.toLocaleString()} XP/day
+                  </span>
                 </div>
 
-                {/* Live Monochrome Readout Strip */}
+                {/* Live Daily XP Readout Strip */}
                 {activePoint && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs px-1">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
                       <span className="font-semibold text-neutral-500 dark:text-neutral-400">
-                        {activePoint.dayLabel}
+                        {activePoint.dayLabel} ({activePoint.dateKey})
                       </span>
                       <span className="font-digits font-bold text-neutral-950 dark:text-white text-sm">
-                        {activePoint.xpProjected.toLocaleString()} XP
+                        {activePoint.earnedXp.toLocaleString()} XP earned
                       </span>
                     </div>
-                    <div className="flex items-center gap-3 text-[11px] text-neutral-500 dark:text-neutral-400">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3 h-0.5 bg-[#141416] dark:bg-white" />
-                        Streak pace
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-3 h-0.5 border-b border-dashed border-neutral-400" />
-                        Casual pace
-                      </span>
-                    </div>
+                    <span className="text-[11px] text-neutral-500 dark:text-neutral-400 inline-flex items-center gap-1.5">
+                      <span className="w-3 h-0.5 bg-[#141416] dark:bg-white" />
+                      Daily XP earned
+                    </span>
                   </div>
                 )}
 
-                {/* Minimalist Black & White Curvy Graph — Zero Point Dots */}
+                {/* Curvy Daily Earned XP Chart (rises and slopes down cleanly by day) */}
                 <div className="w-full overflow-hidden text-[#141416] dark:text-white">
                   <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-44 select-none">
                     <defs>
-                      <linearGradient id="xpMonoFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
+                      <linearGradient id="xpDailyFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="currentColor" stopOpacity="0.18" />
                         <stop offset="100%" stopColor="currentColor" stopOpacity="0.0" />
                       </linearGradient>
                     </defs>
 
-                    {[0.25, 0.5, 0.75, 1].map((ratio) => {
+                    {[0, 0.25, 0.5, 0.75, 1].map((ratio) => {
                       const y = chartH - padBottom - ratio * innerH;
                       return (
                         <line
@@ -441,59 +465,58 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                           x2={chartW - padX}
                           y2={y}
                           stroke="currentColor"
-                          strokeOpacity="0.08"
-                          strokeDasharray="4 4"
+                          strokeOpacity={ratio === 0 ? '0.14' : '0.08'}
+                          strokeDasharray={ratio === 0 ? undefined : '4 4'}
                         />
                       );
                     })}
 
-                    {/* Smooth Baseline Casual Pace Curve */}
-                    <path
-                      d={baselineCurvePath}
-                      fill="none"
-                      stroke="currentColor"
-                      strokeOpacity="0.32"
-                      strokeWidth="1.75"
-                      strokeDasharray="5 5"
-                      strokeLinecap="round"
-                    />
+                    {areaFillPath && <path d={areaFillPath} fill="url(#xpDailyFill)" />}
 
-                    {/* Subtle Monochrome Gradient Area */}
-                    {areaFillPath && <path d={areaFillPath} fill="url(#xpMonoFill)" />}
-
-                    {/* Smooth Projected XP Curve (No Circles / Point Markers) */}
                     <path
-                      d={projectedCurvePath}
+                      d={dailyCurvePath}
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="2.8"
                       strokeLinecap="round"
                     />
 
-                    {/* Invisible column hit zones for smooth inspection without dots */}
-                    {projectedPoints.map((pt, i) => (
-                      <rect
-                        key={pt.dayLabel}
-                        x={pt.x - 28}
-                        y={0}
-                        width={56}
-                        height={chartH}
-                        fill="transparent"
-                        className="cursor-pointer"
-                        onMouseEnter={() => setFocusedDayIdx(i)}
-                        onClick={() => setFocusedDayIdx(i)}
+                    {activePoint && (
+                      <line
+                        x1={activePoint.x}
+                        y1={padTop}
+                        x2={activePoint.x}
+                        y2={chartH - padBottom}
+                        stroke="currentColor"
+                        strokeOpacity="0.18"
+                        strokeDasharray="3 3"
                       />
+                    )}
+
+                    {dailyPoints.map((pt, i) => (
+                      <g key={pt.dateKey}>
+                        <rect
+                          x={pt.x - 28}
+                          y={0}
+                          width={56}
+                          height={chartH}
+                          fill="transparent"
+                          className="cursor-pointer"
+                          onMouseEnter={() => setFocusedDayIdx(i)}
+                          onClick={() => setFocusedDayIdx(i)}
+                        />
+                      </g>
                     ))}
                   </svg>
 
                   <div className="flex items-center justify-between px-3 text-[11px] text-neutral-500 dark:text-neutral-400 font-digits">
-                    {trajectory.map((pt, idx) => (
+                    {dailySeries.map((pt, idx) => (
                       <button
-                        key={pt.dayLabel}
+                        key={pt.dateKey}
                         type="button"
                         onClick={() => setFocusedDayIdx(idx)}
-                        className={`transition-colors ${
-                          focusedDayIdx === idx
+                        className={`no-press-scale transition-colors ${
+                          focusedDayIdx === idx || (focusedDayIdx === null && pt.isToday)
                             ? 'font-bold text-neutral-950 dark:text-white'
                             : 'hover:text-neutral-800 dark:hover:text-neutral-200'
                         }`}
@@ -503,33 +526,209 @@ export const AnalyticsProfileView: React.FC<AnalyticsProfileViewProps> = ({
                     ))}
                   </div>
                 </div>
-
-                <div className="space-y-2">
-                  {forecasts.map((item) => (
-                    <button
-                      key={item.courseId}
-                      type="button"
-                      onClick={() => onSelectCourse(item.courseId)}
-                      className="w-full text-left rounded-2xl bg-[#F6F6F8] dark:bg-[#202026] px-4 py-2.5 flex items-center justify-between gap-2 hover:opacity-85 transition-opacity"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs sm:text-sm font-semibold text-neutral-950 dark:text-white truncate">
-                          {item.title}
-                        </p>
-                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-digits">
-                          {item.sessionCount} study notes · +{item.projectedXpGain} XP potential
-                        </p>
-                      </div>
-                      <span className="text-[11px] font-semibold font-digits text-neutral-700 dark:text-neutral-300 shrink-0">
-                        {item.reviewPriority} · {item.recommendedMinutes}m
-                      </span>
-                    </button>
-                  ))}
-                </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
+      </section>
+
+      {/* Friend Requests & Discover Scholars */}
+      <section className="rounded-[24px] bg-white dark:bg-[#16161A] shadow-[0_2px_16px_rgba(0,0,0,0.04)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="relative w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] flex items-center justify-center shrink-0">
+              <Users className="w-4 h-4 text-neutral-900 dark:text-white" />
+              {pendingCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold font-digits inline-flex items-center justify-center">
+                  {pendingCount}
+                </span>
+              )}
+            </span>
+            <div>
+              <h2 className="text-sm sm:text-base font-bold text-neutral-950 dark:text-white">
+                Friends & Scholar Discovery
+              </h2>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                {friends.length} study partner{friends.length === 1 ? '' : 's'}
+                {pendingCount > 0 ? ` · ${pendingCount} new friend request${pendingCount > 1 ? 's' : ''}` : ''}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Incoming Pending Friend Requests */}
+        {pendingCount > 0 && (
+          <div className="space-y-2 rounded-2xl bg-[#F6F6F8] dark:bg-[#202026] p-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-neutral-900 dark:text-white inline-flex items-center gap-1.5">
+                <UserPlus className="w-3.5 h-3.5" />
+                Friend Requests
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold font-digits">
+                {pendingCount} new
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {incomingRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl bg-white dark:bg-[#16161A] px-3 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectScholar?.({
+                        uid: req.senderUid,
+                        accountId: req.senderAccountId || generateScholarAccountId(req.senderUid),
+                        displayName: req.senderName,
+                        avatarUrl: req.senderAvatarUrl,
+                        xp: 0,
+                        streakDays: 0,
+                        updatedAt: req.createdAt,
+                      })
+                    }
+                    className="flex items-center gap-2.5 min-w-0 text-left flex-1"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-[#F4F4F6] dark:bg-[#222227] flex items-center justify-center overflow-hidden shrink-0">
+                      {isImageAvatar(req.senderAvatarUrl) ? (
+                        <img src={req.senderAvatarUrl} alt={req.senderName} className="w-full h-full object-cover" />
+                      ) : (
+                        <UserIcon className="w-4 h-4 text-neutral-500" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                        {req.senderName}
+                      </p>
+                      <p className="text-[10px] font-digits text-neutral-500 dark:text-neutral-400">
+                        {req.senderAccountId}
+                      </p>
+                    </div>
+                  </button>
+
+                  {onRespondRequest && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={respondingReqId === req.id}
+                        onClick={async () => {
+                          setRespondingReqId(req.id);
+                          try {
+                            await onRespondRequest(req, true);
+                          } finally {
+                            setRespondingReqId(null);
+                          }
+                        }}
+                        className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3 py-1.5 text-[11px] font-semibold hover:opacity-90 disabled:opacity-50"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        disabled={respondingReqId === req.id}
+                        onClick={async () => {
+                          setRespondingReqId(req.id);
+                          try {
+                            await onRespondRequest(req, false);
+                          } finally {
+                            setRespondingReqId(null);
+                          }
+                        }}
+                        aria-label={`Decline ${req.senderName}`}
+                        className="w-7 h-7 rounded-full bg-[#F4F4F6] dark:bg-[#222227] inline-flex items-center justify-center text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Discover Other Scholars */}
+        {profile.isGuest ? (
+          <div className="rounded-2xl bg-[#F6F6F8] dark:bg-[#202026] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-neutral-600 dark:text-neutral-300">
+              Sign in to browse scholars worldwide, view profiles, and send friend requests.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] px-3.5 py-1.5 text-xs font-semibold"
+            >
+              Sign In
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={discoverQuery}
+                onChange={(e) => setDiscoverQuery(e.target.value)}
+                placeholder="Search scholars by name or Scholar ID (EPQ-XXXX)..."
+                className="w-full rounded-2xl bg-[#F4F4F6] dark:bg-[#222227] pl-9 pr-4 py-2 text-xs text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-neutral-950 dark:focus:ring-white"
+              />
+            </div>
+
+            {discoverLoading ? (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 py-2">
+                Finding scholars...
+              </p>
+            ) : discoverScholars.length === 0 ? (
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 py-2">
+                No matching scholars found yet.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto no-scrollbar pr-0.5">
+                {discoverScholars.map((scholar) => {
+                  const isPartner = friends.some((f) => f.friendUid === scholar.uid);
+                  return (
+                    <button
+                      key={scholar.uid}
+                      type="button"
+                      onClick={() => onSelectScholar?.(scholar)}
+                      className="text-left rounded-2xl bg-[#F6F6F8] dark:bg-[#202026] hover:bg-[#ECECF0] dark:hover:bg-[#282830] px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative w-9 h-9 rounded-full bg-[#141416] dark:bg-white text-white dark:text-[#0B0B0D] flex items-center justify-center overflow-hidden shrink-0">
+                          {isImageAvatar(scholar.avatarUrl) ? (
+                            <img
+                              src={scholar.avatarUrl}
+                              alt={scholar.displayName}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <UserIcon className="w-4 h-4" />
+                          )}
+                          {scholar.isOnline && (
+                            <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[#F6F6F8] dark:ring-[#202026]" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                            {scholar.displayName}
+                          </p>
+                          <p className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
+                            {[scholar.gradeLevel, scholar.targetExam].filter(Boolean).join(' · ') ||
+                              scholar.accountId}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-semibold font-digits text-neutral-500 dark:text-neutral-400 shrink-0">
+                        {isPartner ? 'Partner' : `${scholar.xp.toLocaleString()} XP`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Dropdown 2: Saved Study Highlights */}

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   calculateXpTrajectory,
   cleanTextForSpeech,
+  computeDailyXpSeries,
   computeRetentionDecay,
   computeUpdatedStreak,
   computeXpGain,
@@ -10,6 +11,7 @@ import {
   getCurrentWeekActivity,
   getEffectiveStreakDays,
   getLocalDateKey,
+  mergeDailyXpHistory,
   mergeWeeklyStudyDays,
   rankLeaderboard,
 } from './analytics';
@@ -125,3 +127,17 @@ test('mergeWeeklyStudyDays and getCurrentWeekActivity light studied days accurat
   assert.deepEqual(week, [false, false, true, true, false, false, false]);
 });
 
+test('mergeDailyXpHistory and computeDailyXpSeries slope up and down based on daily earned XP', () => {
+  const yesterdayMs = new Date(2026, 6, 14, 15, 0, 0).getTime();
+  const todayMs = new Date(2026, 6, 15, 15, 0, 0).getTime();
+
+  let history = mergeDailyXpHistory(undefined, 250, yesterdayMs);
+  history = mergeDailyXpHistory(history, 125, todayMs);
+
+  const series = computeDailyXpSeries(history, todayMs, 7);
+  assert.equal(series.length, 7);
+  assert.equal(series[5].earnedXp, 250);
+  assert.equal(series[6].dayLabel, 'Today');
+  assert.equal(series[6].earnedXp, 125);
+  assert.ok(series[6].earnedXp < series[5].earnedXp);
+});

@@ -29,8 +29,58 @@ export const DesktopTitleBar: React.FC<DesktopTitleBarProps> = ({ theme }) => {
     };
     syncState();
     window.addEventListener('resize', syncState, { passive: true });
+
+    const edgeHitMargin = 6;
+    const resolveEdgeDir = (e: PointerEvent | MouseEvent) => {
+      if (!active || Boolean(window.EpiqueDesktop?.isMaximized?.())) return '';
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const left = e.clientX <= edgeHitMargin;
+      const right = e.clientX >= w - edgeHitMargin;
+      const top = e.clientY <= edgeHitMargin;
+      const bottom = e.clientY >= h - edgeHitMargin;
+      if (top && left) return 'topleft';
+      if (top && right) return 'topright';
+      if (bottom && left) return 'bottomleft';
+      if (bottom && right) return 'bottomright';
+      if (left) return 'left';
+      if (right) return 'right';
+      if (top) return 'top';
+      if (bottom) return 'bottom';
+      return '';
+    };
+    const cursorForDir = (dir: string) => {
+      if (dir === 'left' || dir === 'right') return 'ew-resize';
+      if (dir === 'top' || dir === 'bottom') return 'ns-resize';
+      if (dir === 'topleft' || dir === 'bottomright') return 'nwse-resize';
+      if (dir === 'topright' || dir === 'bottomleft') return 'nesw-resize';
+      return '';
+    };
+    const handleGlobalMove = (e: PointerEvent) => {
+      const dir = resolveEdgeDir(e);
+      document.documentElement.style.cursor = cursorForDir(dir);
+    };
+    const handleGlobalDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const dir = resolveEdgeDir(e);
+      if (dir && typeof window.EpiqueDesktop?.startResize === 'function') {
+        e.preventDefault();
+        window.EpiqueDesktop.startResize(dir);
+      }
+    };
+
+    if (active) {
+      window.addEventListener('pointermove', handleGlobalMove, { passive: true });
+      window.addEventListener('pointerdown', handleGlobalDown, true);
+    }
+
     return () => {
       window.removeEventListener('resize', syncState);
+      if (active) {
+        window.removeEventListener('pointermove', handleGlobalMove);
+        window.removeEventListener('pointerdown', handleGlobalDown, true);
+        document.documentElement.style.cursor = '';
+      }
       if (typeof document !== 'undefined') {
         document.documentElement.classList.remove('epique-desktop-window');
       }
@@ -43,6 +93,7 @@ export const DesktopTitleBar: React.FC<DesktopTitleBarProps> = ({ theme }) => {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
+    if (e.clientY <= 6) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('button, a, input, select')) return;
     dragOriginRef.current = { x: e.clientX, y: e.clientY, triggered: false };
@@ -87,21 +138,14 @@ export const DesktopTitleBar: React.FC<DesktopTitleBarProps> = ({ theme }) => {
         onDoubleClick={handleDoubleClick}
         className={`fixed top-0 left-0 right-0 h-9 select-none flex items-center justify-between pl-3 pr-0 z-[120] transition-colors border-b ${
           isDark
-            ? 'bg-[#0B0B0D] text-neutral-100 border-white/[0.08]'
-            : 'bg-[#F4F4F6] text-neutral-900 border-black/[0.08]'
+            ? 'bg-[#0B0B0D]/95 text-neutral-100 border-white/[0.06]'
+            : 'bg-[#F4F4F6]/95 text-neutral-900 border-black/[0.06]'
         }`}
       >
         <div className="flex items-center gap-2 min-w-0 pointer-events-none">
-          <BrandLogo className="w-4 h-4 shrink-0" />
-          <span className="text-[11px] font-semibold tracking-tight truncate">
+          <BrandLogo className="w-[18px] h-[18px] shrink-0" />
+          <span className="text-[12px] font-semibold tracking-tight truncate">
             Epique Study Studio
-          </span>
-          <span
-            className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
-              isDark ? 'bg-white/[0.08] text-neutral-300' : 'bg-black/[0.06] text-neutral-600'
-            }`}
-          >
-            Desktop
           </span>
         </div>
 
@@ -111,8 +155,8 @@ export const DesktopTitleBar: React.FC<DesktopTitleBarProps> = ({ theme }) => {
             onClick={() => window.EpiqueDesktop?.minimize?.()}
             aria-label="Minimize window"
             title="Minimize"
-            className={`w-11 h-full inline-flex items-center justify-center transition-colors ${
-              isDark ? 'hover:bg-white/10 text-neutral-200' : 'hover:bg-black/[0.07] text-neutral-700'
+            className={`no-press-scale w-11 h-full inline-flex items-center justify-center transition-colors ${
+              isDark ? 'hover:bg-white/[0.09] text-neutral-300 hover:text-white' : 'hover:bg-black/[0.06] text-neutral-700 hover:text-neutral-950'
             }`}
           >
             <Minus className="w-3.5 h-3.5" />
@@ -126,8 +170,8 @@ export const DesktopTitleBar: React.FC<DesktopTitleBarProps> = ({ theme }) => {
             }}
             aria-label={maximized ? 'Restore window' : 'Maximize window'}
             title={maximized ? 'Restore' : 'Maximize'}
-            className={`w-11 h-full inline-flex items-center justify-center transition-colors ${
-              isDark ? 'hover:bg-white/10 text-neutral-200' : 'hover:bg-black/[0.07] text-neutral-700'
+            className={`no-press-scale w-11 h-full inline-flex items-center justify-center transition-colors ${
+              isDark ? 'hover:bg-white/[0.09] text-neutral-300 hover:text-white' : 'hover:bg-black/[0.06] text-neutral-700 hover:text-neutral-950'
             }`}
           >
             {maximized ? (
@@ -142,8 +186,8 @@ export const DesktopTitleBar: React.FC<DesktopTitleBarProps> = ({ theme }) => {
             onClick={() => window.EpiqueDesktop?.close?.()}
             aria-label="Close window"
             title="Close"
-            className={`w-11 h-full inline-flex items-center justify-center transition-colors hover:bg-red-600 hover:text-white ${
-              isDark ? 'text-neutral-200' : 'text-neutral-700'
+            className={`no-press-scale w-11 h-full inline-flex items-center justify-center transition-colors hover:bg-red-600 hover:text-white ${
+              isDark ? 'text-neutral-300' : 'text-neutral-700'
             }`}
           >
             <X className="w-3.5 h-3.5" />

@@ -171,6 +171,8 @@ static void ApplyDwmWindowTheme(HWND hwnd, bool dark) {
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
     DWORD cornerPref = DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+    MARGINS shadowMargins = { 1, 1, 1, 1 };
+    DwmExtendFrameIntoClientArea(hwnd, &shadowMargins);
     HBRUSH brush = dark ? g_darkBrush : g_lightBrush;
     if (brush) {
         SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, (LONG_PTR)brush);
@@ -1137,6 +1139,7 @@ static std::wstring BuildDesktopBridgeInitScript() {
            L"  getCapabilitiesJson: function(){ return JSON.stringify({isNative:true,hasGemini:" + hasPrimary + L",hasSecondaryGemini:" + hasSecondary + L",hasAndroidTts:false}); },"
            L"  setSystemTheme: function(t){ try{ if(window.chrome && window.chrome.webview) window.chrome.webview.postMessage(t==='dark'?'theme:dark':'theme:light'); }catch(e){} },"
            L"  startDrag: function(){ try{ if(window.chrome && window.chrome.webview) window.chrome.webview.postMessage('drag'); }catch(e){} },"
+           L"  startResize: function(dir){ try{ if(window.chrome && window.chrome.webview && dir) window.chrome.webview.postMessage('resize:' + dir); }catch(e){} },"
            L"  minimize: function(){ try{ if(window.chrome && window.chrome.webview) window.chrome.webview.postMessage('minimize'); }catch(e){} },"
            L"  toggleMaximize: function(){ try{ if(window.chrome && window.chrome.webview) window.chrome.webview.postMessage('toggleMaximize'); }catch(e){} },"
            L"  close: function(){ try{ if(window.chrome && window.chrome.webview) window.chrome.webview.postMessage('close'); }catch(e){} },"
@@ -1147,9 +1150,7 @@ static std::wstring BuildDesktopBridgeInitScript() {
 
 static int GetResizeBorderPx(HWND hwnd) {
     if (!hwnd || IsZoomed(hwnd)) return 0;
-    UINT dpi = GetDpiForWindow(hwnd);
-    if (dpi == 0) dpi = 96;
-    return MulDiv(5, (int)dpi, 96);
+    return 1;
 }
 
 static void ResizeMainWebView() {
@@ -1256,7 +1257,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
             HBRUSH bgBrush = g_isDarkTheme ? g_darkBrush : g_lightBrush;
             if (bgBrush) FillRect(hdc, &rc, bgBrush);
             if (!IsZoomed(hwnd)) {
-                HBRUSH edgeBrush = CreateSolidBrush(g_isDarkTheme ? RGB(43, 43, 51) : RGB(209, 209, 216));
+                HBRUSH edgeBrush = CreateSolidBrush(g_isDarkTheme ? RGB(38, 38, 44) : RGB(222, 222, 228));
                 FrameRect(hdc, &rc, edgeBrush);
                 DeleteObject(edgeBrush);
             }
@@ -1442,6 +1443,21 @@ static bool RunCustomWebView2Window(HINSTANCE hInstance, int nCmdShow, const std
                         if (msg == L"drag" && g_mainHwnd) {
                             ReleaseCapture();
                             PostMessageW(g_mainHwnd, WM_SYSCOMMAND, SC_MOVE | 0x0002, 0);
+                        } else if (msg.rfind(L"resize:", 0) == 0 && g_mainHwnd && !IsZoomed(g_mainHwnd)) {
+                            std::wstring dir = msg.substr(7);
+                            WPARAM wmsz = 0;
+                            if (dir == L"left") wmsz = 1;
+                            else if (dir == L"right") wmsz = 2;
+                            else if (dir == L"top") wmsz = 3;
+                            else if (dir == L"topleft") wmsz = 4;
+                            else if (dir == L"topright") wmsz = 5;
+                            else if (dir == L"bottom") wmsz = 6;
+                            else if (dir == L"bottomleft") wmsz = 7;
+                            else if (dir == L"bottomright") wmsz = 8;
+                            if (wmsz != 0) {
+                                ReleaseCapture();
+                                PostMessageW(g_mainHwnd, WM_SYSCOMMAND, SC_SIZE | wmsz, 0);
+                            }
                         } else if (msg == L"minimize" && g_mainHwnd) {
                             ShowWindow(g_mainHwnd, SW_MINIMIZE);
                         } else if (msg == L"toggleMaximize" && g_mainHwnd) {
