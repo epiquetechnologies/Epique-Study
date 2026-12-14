@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -59,3 +62,13 @@ jobs:
           name: Epique-Study-Studio-APK
           path: out/Epique-Study-Studio.apk
           if-no-files-found: error
+
+      # Draft release = visible only to repo collaborators (the repo is public,
+      # so never publish an APK that has API keys baked in).
+      - name: Create private draft release with the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "apk-build-${{ github.run_number }}" out/Epique-Study-Studio.apk \
+            --draft --title "Epique Study Studio build #${{ github.run_number }}" \
+            --notes "Built from ${{ github.sha }}"
